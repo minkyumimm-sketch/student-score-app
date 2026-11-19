@@ -191,3 +191,43 @@ select {
   color: #345d8a;
   padding: 4px 0;
 }
+/* EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日。1校ごとに枠で区切り、入力欄は既存のtext/date inputの見た目を使う。 */
+.step-heading {
+  font-size: 20px;
+  margin: 4px 0 8px;
+}
+.private-exam-card {
+  margin-top: 16px;
+  padding: 12px 14px 14px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+.private-exam-title {
+  font-size: 16px;
+  font-weight: bold;
+  color: #333;
+}
+.private-exam-field-label {
+  display: block;
+  margin-top: 12px;
+  font-size: 15px;
+  color: #444;
+}
+.private-exam-countdown {
+  margin-top: 10px;
+  font-size: 18px;
+  font-weight: bold;
+  color: #2a6df4;
+}
+.private-exam-countdown.today {
+  color: #c05600;
+}
+.private-exam-countdown.past,
+.private-exam-countdown.empty {
+  font-weight: normal;
+  font-size: 15px;
+  color: #777;
+}
+.private-exam-card .big-button {
+  margin-top: 12px;
+}

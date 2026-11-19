@@ -29,6 +29,8 @@
   <!-- STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 内申点（9教科評定）入力。学年平均入力ボタンと異なり
        担当者判定は不要＝誰でも自分の内申点を入力できるため、常時表示する。 -->
   <button id="showGradeInputBtn" class="big-button secondary" onclick="ScoreAppUi.showGradeInput()">内申点（9教科評定）を入力する</button>
+  <!-- EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日の入力（中3のみ。app.jsが学年でhiddenを切り替え、server側でも中3を確認する）。 -->
+  <button id="showPrivateExamsBtn" class="big-button secondary" hidden onclick="ScoreAppUi.showPrivateExams()">私立受験校・受験日を入力する</button>
   <button class="big-button secondary" onclick="ScoreAppUi.backToSearch()">生徒選択に戻る</button>
 </div>
 
@@ -189,6 +191,20 @@
   <div class="summary-row"><span>学期</span><span id="gdone_term"></span></div>
   <div id="gradeDoneResult"></div>
   <button class="big-button" onclick="ScoreAppUi.resetAll()">戻る</button>
+</div>
+
+<!-- EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日。講師の受験・志望校管理（私立併願）と同じデータを読み書きする。
+     本人確認は既存の氏名検索→生徒選択のまま（PIN・生年月日・短命セッションは導入しない）。
+     受験校ごとの入力欄はapp.jsがprivateExamListへ描画する。 -->
+<div id="step-private-exams" class="step">
+  <div class="selected-label" id="privateExamsStudentLabel"></div>
+  <h2 class="step-heading">私立受験校・受験日</h2>
+  <div class="hint">学校HP・募集要項を確認して、自分の受験校と受験日を入力してください。</div>
+  <div id="privateExamsMessage" class="message"></div>
+  <div id="privateExamList"></div>
+  <button class="big-button secondary" id="addPrivateExamBtn" onclick="ScoreAppUi.addPrivateExamRow()">受験校を追加</button>
+  <button class="big-button secondary" id="reloadPrivateExamsBtn" onclick="ScoreAppUi.reloadPrivateExams()">最新の登録内容を再取得</button>
+  <button class="big-button secondary" onclick="ScoreAppUi.backToTestsFromPrivateExams()">戻る</button>
 </div>
 
 <div id="step-score" class="step">

@@ -48,6 +48,10 @@
   // 固定長のため、インデックス5が常に「現在年」になる。
   // 残存リスク：Private側がこの式を変更した場合、この定数は自動追従しない（値の二重管理）。
   var GRADE_YEAR_CURRENT_INDEX_ = 5;
+  // EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日の導線を出す学年（表示だけの制御。server側でも中3を確認する）。
+  var PRIVATE_EXAM_GRADES = ['中3'];
+  var PRIVATE_EXAM_AMBIGUOUS_MESSAGE = '保存結果を確認できませんでした。登録内容をもう一度確認してください。';
+  var privateExamRequestSeq_ = 0; // stateより先に宣言する（freshPrivateExamState_がstate初期化時に使う）
   function buildGradeYearOptions_() {
     var currentYear = new Date().getFullYear();
     var years = [];
@@ -80,7 +84,9 @@
     selectedHistoryEntry: null, // getScoreHistoryの1件（{test_id, test_name, japanese, math, english, science, social, five_subject_total}）
     // STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 内申点（9教科評定）入力用のstate。
     // 通常点数入力・学年平均入力・結果履歴のいずれのstateとも完全に分離し、混線させない。
-    gradeInput: freshGradeInputState_()
+    gradeInput: freshGradeInputState_(),
+    // EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日のstate。他の入力stateとは完全に分離する。
+    privateExams: freshPrivateExamState_()
   };
 
   // GATE4: 通信失敗時は未登録とみなさない。fetched=falseのままにすることで、取得エラー時に
@@ -180,6 +186,8 @@
     // STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 生徒を選び直したとき（共用タブレット）に、
     // 前の生徒の評定入力・取得済みrecordを一瞬たりとも引き継がない。
     resetGradeInputForNewStudent_();
+    // EXAM-GUIDANCE-PHASE3C: 前の生徒の学校名・受験日・privateExamIdを一瞬たりとも引き継がない。
+    resetPrivateExamsForNewStudent_();
   }
 
   // GATE2/GATE8: 別生徒へ切り替えた場合に前生徒の評定値を残さない。stateとDOM（年度・学年・
@@ -286,6 +294,7 @@
     state.selectedStudent = s;
     resetStudentDependentState_();
     document.getElementById('testsStudentLabel').textContent = s.displayName + ' さん';
+    document.getElementById('showPrivateExamsBtn').hidden = !isPrivateExamGrade_(s.grade);
     loadAvailableTests();
     checkAverageInputMember_(); // 通常点数入力(loadAvailableTests)とは独立して並行実行する
   }
@@ -1267,6 +1276,343 @@
     });
   }
 
+  // ===== EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日（中3のみ） =====
+  //
+  // 講師の受験・志望校管理（私立併願）と同じstudent_private_examsを、Private PublicApiの
+  // listStudentPrivateExams / saveStudentPrivateExam / deleteStudentPrivateExam で読み書きする。
+  // 学年確認・exam_year導出・所有確認・日付範囲の検証はすべてserver側の責務（client表示の中3限定は導線のみ）。
+  // 保存・削除は1校ずつ（一覧全体を送らない）ため、送らなかった受験校が消えることはない。
+  // POSTは既存どおり自動retryしない。通信結果が不明なときは保存成功とも失敗とも扱わず、GETで登録内容を
+  // 読み直して表示する（同じPOSTを自動再送しない）。
+
+  function isPrivateExamGrade_(grade) {
+    return PRIVATE_EXAM_GRADES.indexOf(grade) !== -1;
+  }
+
+  // seqは生徒切替・画面離脱・再取得のたびに増える。応答時にseqと生徒が一致しなければ反映しない。
+  function freshPrivateExamState_() {
+    privateExamRequestSeq_ += 1;
+    return {
+      seq: privateExamRequestSeq_,
+      loaded: false, // true = 直近のGETが成功した（0件を含む）。失敗時は未登録とみなさない
+      today: null, // server(Asia/Tokyo)の今日。残り日数の表示はこの日付を基準にする
+      maxPrivateExams: 0,
+      rows: [], // {key, privateExamId|null, schoolName, courseName, examDate, message}
+      busy: false,
+      nextDraftKey: 1
+    };
+  }
+
+  function resetPrivateExamsForNewStudent_() {
+    state.privateExams = freshPrivateExamState_();
+    var list = document.getElementById('privateExamList');
+    if (list) list.innerHTML = '';
+    if (document.getElementById('privateExamsMessage')) showMessage('privateExamsMessage', '', '');
+    var btn = document.getElementById('showPrivateExamsBtn');
+    if (btn) btn.hidden = true;
+  }
+
+  function isPrivateExamResponseCurrent_(studentId, seq) {
+    return !!state.selectedStudent && state.selectedStudent.studentId === studentId && state.privateExams.seq === seq;
+  }
+
+  function privateExamDraftRow_() {
+    var key = 'draft-' + state.privateExams.nextDraftKey;
+    state.privateExams.nextDraftKey += 1;
+    return { key: key, privateExamId: null, schoolName: '', courseName: '', examDate: '', message: '' };
+  }
+
+  function privateExamRowFromServer_(item) {
+    return {
+      key: 'id-' + item.privateExamId,
+      privateExamId: item.privateExamId,
+      schoolName: item.schoolName || '',
+      courseName: item.courseName || '',
+      examDate: item.examDate || '',
+      message: ''
+    };
+  }
+
+  // 'yyyy-MM-dd'同士の日数差（server todayを基準にした表示用。serverのdaysRemainingと同じ定義）。
+  function privateExamDaysBetween_(fromStr, toStr) {
+    var re = /^(\d{4})-(\d{2})-(\d{2})$/;
+    var a = re.exec(fromStr || '');
+    var b = re.exec(toStr || '');
+    if (!a || !b) return null;
+    return Math.round((Date.UTC(+b[1], +b[2] - 1, +b[3]) - Date.UTC(+a[1], +a[2] - 1, +a[3])) / 86400000);
+  }
+
+  function privateExamCountdown_(examDate) {
+    var days = privateExamDaysBetween_(state.privateExams.today, examDate);
+    if (days === null) return { cls: 'empty', text: '受験日を入力すると、受験までの日数が表示されます。' };
+    if (days > 0) return { cls: '', text: '受験まであと' + days + '日' };
+    if (days === 0) return { cls: 'today', text: '本日が受験日です' };
+    return { cls: 'past', text: '受験日を過ぎています' };
+  }
+
+  // 再描画の前に、画面上の入力値をstateへ戻す（他の受験校の入力途中の値を失わないため）。
+  var privateExamRowEls_ = {};
+  function syncPrivateExamRowsFromDom_() {
+    state.privateExams.rows.forEach(function (row) {
+      var els = privateExamRowEls_[row.key];
+      if (!els) return;
+      row.schoolName = els.school.value;
+      row.courseName = els.course.value;
+      row.examDate = els.date.value;
+    });
+  }
+
+  function makePrivateExamInput_(type, value, placeholder) {
+    var input = document.createElement('input');
+    input.type = type;
+    input.value = value;
+    if (placeholder) input.placeholder = placeholder;
+    return input;
+  }
+
+  function makePrivateExamLabel_(text) {
+    var label = document.createElement('label');
+    label.className = 'private-exam-field-label';
+    label.textContent = text;
+    return label;
+  }
+
+  function renderPrivateExams_() {
+    var pe = state.privateExams;
+    var list = document.getElementById('privateExamList');
+    list.innerHTML = '';
+    privateExamRowEls_ = {};
+    pe.rows.forEach(function (row, index) {
+      var card = document.createElement('div');
+      card.className = 'private-exam-card';
+      var title = document.createElement('div');
+      title.className = 'private-exam-title';
+      title.textContent = '私立受験校 ' + (index + 1) + (row.privateExamId ? '' : '（未保存）');
+      card.appendChild(title);
+
+      card.appendChild(makePrivateExamLabel_('学校名（必須）'));
+      var school = makePrivateExamInput_('text', row.schoolName, '例：○○高等学校');
+      card.appendChild(school);
+      card.appendChild(makePrivateExamLabel_('コース・学科（任意）'));
+      var course = makePrivateExamInput_('text', row.courseName, '例：特進コース');
+      card.appendChild(course);
+      card.appendChild(makePrivateExamLabel_('受験日（必須）'));
+      var date = makePrivateExamInput_('date', row.examDate, '');
+      card.appendChild(date);
+
+      var countdown = document.createElement('div');
+      var cd = privateExamCountdown_(row.examDate);
+      countdown.className = 'private-exam-countdown' + (cd.cls ? ' ' + cd.cls : '');
+      countdown.textContent = cd.text;
+      card.appendChild(countdown);
+      date.oninput = function () {
+        var next = privateExamCountdown_(date.value);
+        countdown.className = 'private-exam-countdown' + (next.cls ? ' ' + next.cls : '');
+        countdown.textContent = next.text;
+      };
+      date.onchange = date.oninput;
+
+      var message = document.createElement('div');
+      message.className = 'message';
+      message.textContent = row.message || '';
+      card.appendChild(message);
+
+      var saveBtn = document.createElement('button');
+      saveBtn.className = 'big-button';
+      saveBtn.textContent = row.privateExamId ? 'この内容で更新する' : 'この受験校を保存する';
+      saveBtn.disabled = pe.busy;
+      saveBtn.onclick = function () { savePrivateExamRow_(row.key); };
+      card.appendChild(saveBtn);
+
+      var deleteBtn = document.createElement('button');
+      deleteBtn.className = 'big-button secondary';
+      deleteBtn.textContent = row.privateExamId ? 'この受験校の登録を削除する' : '入力を取り消す';
+      deleteBtn.disabled = pe.busy;
+      deleteBtn.onclick = function () { deletePrivateExamRow_(row.key); };
+      card.appendChild(deleteBtn);
+
+      list.appendChild(card);
+      privateExamRowEls_[row.key] = { school: school, course: course, date: date, message: message, saveBtn: saveBtn, deleteBtn: deleteBtn };
+    });
+    var addBtn = document.getElementById('addPrivateExamBtn');
+    var canAdd = pe.loaded && pe.rows.length < pe.maxPrivateExams;
+    addBtn.hidden = !canAdd;
+    addBtn.disabled = pe.busy;
+    document.getElementById('reloadPrivateExamsBtn').disabled = pe.busy;
+  }
+
+  function showPrivateExams() {
+    if (!state.selectedStudent || !isPrivateExamGrade_(state.selectedStudent.grade)) return;
+    document.getElementById('privateExamsStudentLabel').textContent = state.selectedStudent.displayName + ' さん';
+    var studentId = state.selectedStudent.studentId;
+    resetPrivateExamsForNewStudent_();
+    document.getElementById('showPrivateExamsBtn').hidden = false; // resetで隠れた導線を元に戻す（同じ生徒のまま）
+    goToStep('private-exams');
+    loadPrivateExams_(studentId, '');
+  }
+
+  // GETで登録内容を読み直し、serverの内容で画面を作り直す（入力途中の未保存の値は破棄する）。
+  function loadPrivateExams_(studentId, noticeText, noticeType) {
+    var pe = state.privateExams;
+    pe.seq = ++privateExamRequestSeq_;
+    var seq = pe.seq;
+    pe.busy = true;
+    pe.loaded = false;
+    pe.rows = [];
+    renderPrivateExams_();
+    showMessage('privateExamsMessage', 'info', '登録内容を読み込み中…');
+    ScoreApi.get('listStudentPrivateExams', { studentId: studentId }).then(function (result) {
+      if (!isPrivateExamResponseCurrent_(studentId, seq)) return;
+      pe.busy = false;
+      if (!result.ok) {
+        // 通信失敗・server拒否のどちらでも「0件」とはみなさない（追加・保存の導線を出さない）。
+        renderPrivateExams_();
+        showMessage('privateExamsMessage', '', (noticeText ? noticeText + '\n' : '') + result.error + '\n「最新の登録内容を再取得」をもう一度押してください。直らない場合は先生に伝えてください。');
+        return;
+      }
+      pe.loaded = true;
+      pe.today = result.today;
+      pe.maxPrivateExams = result.maxPrivateExams;
+      pe.rows = (result.privateExams || []).map(privateExamRowFromServer_);
+      if (!pe.rows.length) pe.rows.push(privateExamDraftRow_());
+      renderPrivateExams_();
+      showMessage('privateExamsMessage', noticeType || '', noticeText || '');
+    });
+  }
+
+  function reloadPrivateExams() {
+    if (!state.selectedStudent || state.privateExams.busy) return;
+    loadPrivateExams_(state.selectedStudent.studentId, '');
+  }
+
+  function addPrivateExamRow() {
+    var pe = state.privateExams;
+    if (pe.busy || !pe.loaded || pe.rows.length >= pe.maxPrivateExams) return;
+    syncPrivateExamRowsFromDom_();
+    pe.rows.push(privateExamDraftRow_());
+    renderPrivateExams_();
+  }
+
+  function findPrivateExamRow_(key) {
+    return state.privateExams.rows.filter(function (r) { return r.key === key; })[0] || null;
+  }
+
+  // 保存・削除の成功応答（serverの最新一覧）で画面を作り直す。対象以外の行は入力途中の値を残す。
+  function applyPrivateExamServerList_(result, handledKey, savedPrivateExamId) {
+    var pe = state.privateExams;
+    var kept = {};
+    var keptDrafts = [];
+    pe.rows.forEach(function (row) {
+      if (row.key === handledKey) return;
+      if (row.privateExamId) kept[row.privateExamId] = row;
+      else keptDrafts.push(row);
+    });
+    pe.today = result.today;
+    pe.maxPrivateExams = result.maxPrivateExams;
+    pe.rows = (result.privateExams || []).map(function (item) {
+      var fresh = privateExamRowFromServer_(item);
+      var prev = kept[item.privateExamId];
+      if (prev && item.privateExamId !== savedPrivateExamId) {
+        fresh.schoolName = prev.schoolName;
+        fresh.courseName = prev.courseName;
+        fresh.examDate = prev.examDate;
+        fresh.message = prev.message;
+      }
+      return fresh;
+    }).concat(keptDrafts);
+    if (!pe.rows.length) pe.rows.push(privateExamDraftRow_());
+  }
+
+  function isAmbiguousNetworkFailure_(result) {
+    return typeof result.error === 'string' && result.error.indexOf('通信エラー:') === 0;
+  }
+
+  function savePrivateExamRow_(key) {
+    var pe = state.privateExams;
+    if (pe.busy || !state.selectedStudent) return;
+    syncPrivateExamRowsFromDom_();
+    var row = findPrivateExamRow_(key);
+    if (!row) return;
+    var schoolName = String(row.schoolName || '').trim();
+    var examDate = String(row.examDate || '').trim();
+    if (!schoolName || !examDate) {
+      row.message = !schoolName ? '学校名を入力してください。' : '受験日を入力してください。';
+      renderPrivateExams_();
+      return;
+    }
+    var studentId = state.selectedStudent.studentId;
+    var seq = pe.seq;
+    var payload = { studentId: studentId, schoolName: schoolName, courseName: String(row.courseName || '').trim(), examDate: examDate };
+    if (row.privateExamId) payload.privateExamId = row.privateExamId;
+    row.message = '';
+    pe.busy = true;
+    renderPrivateExams_();
+    showMessage('privateExamsMessage', 'info', '保存中…');
+    ScoreApi.post('saveStudentPrivateExam', payload).then(function (result) {
+      if (!isPrivateExamResponseCurrent_(studentId, seq)) return;
+      pe.busy = false;
+      if (!result.ok) {
+        if (isAmbiguousNetworkFailure_(result)) {
+          // 保存されたかどうか分からない。自動再送はせず、serverの登録内容を読み直して見せる。
+          loadPrivateExams_(studentId, PRIVATE_EXAM_AMBIGUOUS_MESSAGE);
+          return;
+        }
+        syncPrivateExamRowsFromDom_();
+        row.message = result.error + '\n直し方が分からない場合は先生に伝えてください。';
+        renderPrivateExams_();
+        showMessage('privateExamsMessage', '', '');
+        return;
+      }
+      applyPrivateExamServerList_(result, key, result.savedPrivateExamId);
+      renderPrivateExams_();
+      showMessage('privateExamsMessage', 'success', '保存しました。');
+    });
+  }
+
+  function deletePrivateExamRow_(key) {
+    var pe = state.privateExams;
+    if (pe.busy || !state.selectedStudent) return;
+    syncPrivateExamRowsFromDom_();
+    var row = findPrivateExamRow_(key);
+    if (!row) return;
+    if (!row.privateExamId) {
+      // 未保存の入力欄はserverに無いので、画面から消すだけ（確認不要・通信なし）。
+      pe.rows = pe.rows.filter(function (r) { return r.key !== key; });
+      renderPrivateExams_();
+      return;
+    }
+    if (!window.confirm('この受験校の登録を削除しますか？')) return;
+    var studentId = state.selectedStudent.studentId;
+    var seq = pe.seq;
+    pe.busy = true;
+    renderPrivateExams_();
+    showMessage('privateExamsMessage', 'info', '削除中…');
+    ScoreApi.post('deleteStudentPrivateExam', { studentId: studentId, privateExamId: row.privateExamId }).then(function (result) {
+      if (!isPrivateExamResponseCurrent_(studentId, seq)) return;
+      pe.busy = false;
+      if (!result.ok) {
+        if (isAmbiguousNetworkFailure_(result)) {
+          loadPrivateExams_(studentId, PRIVATE_EXAM_AMBIGUOUS_MESSAGE);
+          return;
+        }
+        // 他の行で削除済み等の明確な拒否も、serverの最新状態で表示し直す。
+        loadPrivateExams_(studentId, result.error);
+        return;
+      }
+      applyPrivateExamServerList_(result, key, null);
+      renderPrivateExams_();
+      showMessage('privateExamsMessage', 'success', '削除しました。');
+    });
+  }
+
+  function backToTestsFromPrivateExams() {
+    resetPrivateExamsForNewStudent_();
+    var btn = document.getElementById('showPrivateExamsBtn');
+    if (btn && state.selectedStudent) btn.hidden = !isPrivateExamGrade_(state.selectedStudent.grade);
+    renderTestList();
+    goToStep('tests');
+  }
+
   // ===== 戻る操作 =====
 
   function backToSearch() {
@@ -1398,6 +1744,11 @@
     goToGradeConfirm: goToGradeConfirm,
     backToGradeForm: backToGradeForm,
     recheckGradeSaveStatus: recheckGradeSaveStatus,
-    saveGradeHistoryEntry: saveGradeHistoryEntry
+    saveGradeHistoryEntry: saveGradeHistoryEntry,
+    // EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日
+    showPrivateExams: showPrivateExams,
+    addPrivateExamRow: addPrivateExamRow,
+    reloadPrivateExams: reloadPrivateExams,
+    backToTestsFromPrivateExams: backToTestsFromPrivateExams
   };
 })();
