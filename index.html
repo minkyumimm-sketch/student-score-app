@@ -194,12 +194,13 @@
 </div>
 
 <!-- EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日。講師の受験・志望校管理（私立併願）と同じデータを読み書きする。
-     本人確認は既存の氏名検索→生徒選択のまま（PIN・生年月日・短命セッションは導入しない）。
+     EXAM-GUIDANCE-PHASE3C-2 (B3): only works when opened from the per-student link the teacher issued (index.html#pe=...).
+     From name search -> student selection, only guidance is shown. This is not identity verification: whoever holds the link can use it.
      受験校ごとの入力欄はapp.jsがprivateExamListへ描画する。 -->
 <div id="step-private-exams" class="step">
   <div class="selected-label" id="privateExamsStudentLabel"></div>
   <h2 class="step-heading">私立受験校・受験日</h2>
-  <div class="hint">学校HP・募集要項を確認して、自分の受験校と受験日を入力してください。</div>
+  <div class="hint">学校HP・募集要項を確認して、自分の受験校と受験日を入力してください。専用リンクは自分だけで使い、他の人に送らないでください。共用の端末では、入力が終わったら「戻る」を押してください。</div>
   <div id="privateExamsMessage" class="message"></div>
   <div id="privateExamList"></div>
   <button class="big-button secondary" id="addPrivateExamBtn" onclick="ScoreAppUi.addPrivateExamRow()">受験校を追加</button>

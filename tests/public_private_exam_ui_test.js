@@ -1,10 +1,14 @@
 // EXAM-GUIDANCE-PHASE3C: 生徒本人による私立受験校・受験日入力（Public UI）専用テスト。
+// EXAM-GUIDANCE-PHASE3C-2 (B3): spec change. The screen now opens only via the per-student link (index.html#pe=<token>);
+// the old "open by name selection and GET with studentId" expectations (PE-4/9/10b/12b/20/21/22a) were moved to the
+// "open via link and POST with accessToken" expectations. Name-search -> 中3 selection shows guidance only (no API calls).
 //
 // 既存tests/public_grade_input_ui_test.jsと同じ方式（実際のindex.htmlから最小限のfake DOMを作り、実際の
 // config.js/api.js/app.jsをnode:vmでそのまま実行する）。下の「fake DOM・fetchモック・sandbox」部分は
-// public_grade_input_ui_test.jsと同じ内容で、既存テストファイルを変更しないためにここへ写している。
+// public_grade_input_ui_test.jsと同じ内容で、既存テストファイルを変更しないためにここへ写している
+// （B3でlocation/history/window event/storage spyだけを追加）。
 //
-// 合成fixture（合成生徒・合成私立校名・合成日付）とモックfetchのみを使用する。実生徒データ・本番Spreadsheet・
+// 合成fixture（合成生徒・合成私立校名・合成日付・合成トークン）とモックfetchのみを使用する。実生徒データ・本番Spreadsheet・
 // 実際のネットワークには一切アクセスしない。
 'use strict';
 
@@ -211,12 +215,12 @@ function makeFetchMock(state) {
         action = params.action;
         paramsOrBody = params;
       }
-      state.calls.push({ method: method, action: action, payload: paramsOrBody });
+      state.calls.push({ method: method, action: action, payload: paramsOrBody, url: url });
       const handler = state.handlers[action];
       if (!handler) {
         return Promise.resolve(makeJsonResponse_({ ok: false, error: 'mock: action not registered: ' + action }));
       }
-      const outcome = handler(paramsOrBody);
+      const outcome = handler(paramsOrBody, method);
       if (outcome && outcome.__networkError) {
         return Promise.reject(new Error(outcome.message || 'network error'));
       }
@@ -257,19 +261,55 @@ function tick(n) {
 
 // ===== sandbox構築（実ファイルをそのままロードする） =====
 
-function loadSandbox(fetchHandlers) {
+// B3: storage spies that record any write (app.js must never call them; they also count reads).
+function makeStorageSpy(log, name) {
+  const data = {};
+  return {
+    getItem: (k) => { log.push(name + '.getItem:' + k); return Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null; },
+    setItem: (k, v) => { log.push(name + '.setItem:' + k + '=' + v); data[k] = String(v); },
+    removeItem: (k) => { log.push(name + '.removeItem:' + k); delete data[k]; },
+    clear: () => { log.push(name + '.clear'); },
+    _data: data
+  };
+}
+
+function loadSandbox(fetchHandlers, opts) {
+  const o = opts || {};
   const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
   const document_ = buildDocumentStub(html);
   const fetchState = { handlers: fetchHandlers || {}, calls: [] };
   const timers = makeFastTimers();
+  const storageLog = [];
+  const consoleLog = [];
+  const windowListeners = {};
+  const location = { hash: o.hash || '', pathname: '/student-score-app/index.html', search: '' };
+  const historyLog = [];
+  let cookie = '';
+  document_.__defineGetter__('cookie', () => { storageLog.push('cookie.get'); return cookie; });
+  document_.__defineSetter__('cookie', (v) => { storageLog.push('cookie.set:' + v); cookie = v; });
+  const recordConsole = (kind) => function () {
+    consoleLog.push(kind + ':' + Array.prototype.map.call(arguments, (a) => { try { return typeof a === 'string' ? a : JSON.stringify(a); } catch (e) { return String(a); } }).join(' '));
+  };
 
   const sandbox = {
     document: document_,
     fetch: makeFetchMock(fetchState),
     AbortController: global.AbortController,
-    console: console,
+    console: { log: recordConsole('log'), warn: recordConsole('warn'), error: recordConsole('error'), info: recordConsole('info') },
     setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout
+    clearTimeout: timers.clearTimeout,
+    location: location,
+    history: {
+      replaceState: (stateObj, title, url) => {
+        historyLog.push(String(url));
+        const s = String(url);
+        const hashIdx = s.indexOf('#');
+        location.hash = hashIdx === -1 ? '' : s.slice(hashIdx);
+      }
+    },
+    addEventListener: (type, fn) => { (windowListeners[type] = windowListeners[type] || []).push(fn); },
+    localStorage: makeStorageSpy(storageLog, 'localStorage'),
+    sessionStorage: makeStorageSpy(storageLog, 'sessionStorage')
   };
   sandbox.window = sandbox; // window===globalThis(このvmコンテキスト内)という実ブラウザの性質を再現する
 
@@ -279,7 +319,10 @@ function loadSandbox(fetchHandlers) {
     vm.runInContext(code, context, { filename: file });
   });
 
-  return { context: context, document: document_, fetchState: fetchState };
+  return {
+    context: context, document: document_, fetchState: fetchState, storageLog, consoleLog, historyLog, location,
+    fire: (type) => (windowListeners[type] || []).forEach((fn) => fn({ type: type }))
+  };
 }
 
 // 実DOMのtextContentは子要素を再帰的に連結するが、FakeElementは平坦なプロパティのため、
@@ -319,6 +362,9 @@ const G3B = { studentId: 'S0002', displayName: '合成中3二', grade: '中3' };
 const G2 = { studentId: 'S0003', displayName: '合成中2', grade: '中2' };
 const G1 = { studentId: 'S0004', displayName: '合成中1', grade: '中1' };
 const ALL = [G3, G3B, G2, G1];
+// Synthetic per-student tokens (correct format, only valid inside this test).
+const TOKENS = { S0001: 'pe1_' + '1a'.repeat(32), S0002: 'pe1_' + '2b'.repeat(32) };
+const DENIED = { ok: false, error: 'この専用リンクは使えません。先生から渡された最新の専用リンクで開いてください。', errorCode: 'PRIVATE_EXAM_ACCESS_DENIED' };
 
 function daysBetween(from, to) {
   const a = from.split('-').map(Number);
@@ -326,12 +372,21 @@ function daysBetween(from, to) {
   return Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
 }
 
-// server(PublicApi＋Service)の振る舞いを模した合成backend。実データ・実ネットワークは使わない。
+// server(PublicApi＋Service＋PrivateExamAccess)の振る舞いを模した合成backend。実データ・実ネットワークは使わない。
+// B3: the 3 actions accept POST only, and the student is identified from accessToken (a studentId-only request is denied).
 function makeBackend(opts) {
   const o = opts || {};
   const store = {}; // studentId -> [{privateExamId, schoolName, courseName, examDate}]
+  const valid = Object.assign({}, TOKENS); // sid -> token
   let nextId = 1;
   const max = o.max || 10;
+  function sidOf(p, method) {
+    if (method !== 'POST') return null;
+    const sid = Object.keys(valid).find((k) => valid[k] === p.accessToken);
+    if (!sid) return null;
+    if (p.studentId && p.studentId !== sid) return null;
+    return sid;
+  }
   function list(sid) {
     return (store[sid] || []).map((r) => Object.assign({}, r, { daysRemaining: r.examDate ? daysBetween(o.today || TODAY, r.examDate) : null }));
   }
@@ -340,31 +395,40 @@ function makeBackend(opts) {
   }
   return {
     store,
+    revoke: (sid) => { delete valid[sid]; },
     seed: (sid, rows) => { store[sid] = rows.map((r) => Object.assign({ privateExamId: 'PE' + String(nextId++).padStart(4, '0'), courseName: '' }, r)); },
     handlers: {
-      listStudentPrivateExams: (p) => result(p.studentId),
-      saveStudentPrivateExam: (p) => {
-        store[p.studentId] = store[p.studentId] || [];
-        const rows = store[p.studentId];
+      listStudentPrivateExams: (p, method) => {
+        const sid = sidOf(p, method);
+        if (!sid) return DENIED;
+        return result(sid, { displayName: ALL.find((s) => s.studentId === sid).displayName });
+      },
+      saveStudentPrivateExam: (p, method) => {
+        const sid = sidOf(p, method);
+        if (!sid) return DENIED;
+        store[sid] = store[sid] || [];
+        const rows = store[sid];
         if (!p.schoolName) return { ok: false, error: '私立高校名を入力してください。', errorCode: 'REQUIRED_TEXT' };
         if (!p.examDate) return { ok: false, error: '受験日を入力してください。', errorCode: 'PRIVATE_EXAM_DATE_REQUIRED' };
         if (p.privateExamId) {
           const r = rows.find((x) => x.privateExamId === p.privateExamId);
           if (!r) return { ok: false, error: '指定された私立受験校の記録が見つかりません。', errorCode: 'PRIVATE_EXAM_NOT_FOUND' };
           Object.assign(r, { schoolName: p.schoolName, courseName: p.courseName || '', examDate: p.examDate });
-          return result(p.studentId, { savedPrivateExamId: r.privateExamId });
+          return result(sid, { savedPrivateExamId: r.privateExamId });
         }
         if (rows.length >= max) return { ok: false, error: '私立受験校は' + max + '校までです。', errorCode: 'TOO_MANY_PRIVATE_EXAMS' };
         const id = 'PE' + String(nextId++).padStart(4, '0');
         rows.push({ privateExamId: id, schoolName: p.schoolName, courseName: p.courseName || '', examDate: p.examDate });
-        return result(p.studentId, { savedPrivateExamId: id });
+        return result(sid, { savedPrivateExamId: id });
       },
-      deleteStudentPrivateExam: (p) => {
-        const rows = store[p.studentId] || [];
+      deleteStudentPrivateExam: (p, method) => {
+        const sid = sidOf(p, method);
+        if (!sid) return DENIED;
+        const rows = store[sid] || [];
         const idx = rows.findIndex((x) => x.privateExamId === p.privateExamId);
         if (idx === -1) return { ok: false, error: '指定された私立受験校の記録が見つかりません。', errorCode: 'PRIVATE_EXAM_NOT_FOUND' };
         rows.splice(idx, 1);
-        return result(p.studentId);
+        return result(sid);
       }
     }
   };
@@ -385,21 +449,30 @@ const card = (sb, i) => {
   return { title: c[0], school: c[2], course: c[4], date: c[6], countdown: c[7], message: c[8], saveBtn: c[9], deleteBtn: c[10] };
 };
 const calls = (sb, action) => sb.fetchState.calls.filter((c) => c.action === action);
+const active = (sb, step) => sb.document.getElementById('step-' + step).classList.contains('active');
 
+// Open the per-student link in the same tab (hash change). Same flow as opening the link initially.
 async function openPrivateExams(sb, student) {
-  await selectFirstSearchResult_(sb, student.displayName);
-  sb.context.ScoreAppUi.showPrivateExams();
+  sb.location.hash = '#pe=' + TOKENS[student.studentId];
+  sb.fire('hashchange');
   await tick(8);
 }
 
 async function runPrivateExamTests() {
-  // 1-3 導線の表示
+  // 0-3 Entry point (name search -> student selection)
   {
     const be = makeBackend();
     const sb = loadSandbox(peHandlers(be));
     check_(el(sb, 'showPrivateExamsBtn').hidden === true, 'PE-0 初期表示では導線を出さない');
     await selectFirstSearchResult_(sb, G3.displayName);
     check_(el(sb, 'showPrivateExamsBtn').hidden === false, 'PE-1 中3を選ぶと「私立受験校・受験日を入力する」を表示');
+    sb.context.ScoreAppUi.showPrivateExams();
+    await tick(8);
+    check_(active(sb, 'private-exams') && /先生から渡された専用リンクで開いてください/.test(el(sb, 'privateExamsMessage').textContent), 'PE-1b 氏名選択から開くと「専用リンクで開いてください」の案内だけ');
+    check_(calls(sb, 'listStudentPrivateExams').length === 0 && cards(sb).length === 0 && el(sb, 'addPrivateExamBtn').hidden === true && el(sb, 'reloadPrivateExamsBtn').hidden === true,
+      'PE-1c 専用リンクなし: 一覧取得の通信なし・入力欄/追加/再取得ボタンなし（studentIdだけでは見られない）');
+    sb.context.ScoreAppUi.backToTestsFromPrivateExams();
+    check_(active(sb, 'tests') && el(sb, 'showPrivateExamsBtn').hidden === false, 'PE-1d 案内画面の「戻る」はテスト一覧へ（従来どおり）');
     sb.context.ScoreAppUi.backToSearch();
     await selectFirstSearchResult_(sb, G1.displayName);
     check_(el(sb, 'showPrivateExamsBtn').hidden === true, 'PE-2 中1では表示しない');
@@ -408,23 +481,46 @@ async function runPrivateExamTests() {
     check_(el(sb, 'showPrivateExamsBtn').hidden === true, 'PE-3 中2では表示しない');
     sb.context.ScoreAppUi.showPrivateExams();
     await tick();
-    check_(calls(sb, 'listStudentPrivateExams').length === 0 && sb.document.getElementById('step-tests').classList.contains('active'), 'PE-3b 中2が関数を直接呼んでも画面遷移・通信しない');
+    check_(calls(sb, 'listStudentPrivateExams').length === 0 && active(sb, 'tests'), 'PE-3b 中2が関数を直接呼んでも画面遷移・通信しない');
   }
 
-  // 4-5 初期GET・0件
+  // L. Opening via per-student link (on initial load)
   {
     const be = makeBackend();
-    const sb = loadSandbox(peHandlers(be));
-    await openPrivateExams(sb, G3);
+    const sb = loadSandbox(peHandlers(be), { hash: '#pe=' + TOKENS.S0001 });
+    await tick(8);
     const get = calls(sb, 'listStudentPrivateExams');
-    check_(get.length === 1 && get[0].payload.studentId === 'S0001' && !('examYear' in get[0].payload), 'PE-4 画面を開くとstudentIdだけでGET（exam_yearは送らない）');
-    check_(sb.document.getElementById('step-private-exams').classList.contains('active'), 'PE-4b step-private-examsへ遷移');
+    check_(get.length === 1 && get[0].method === 'POST' && JSON.stringify(Object.keys(get[0].payload).sort()) === JSON.stringify(['accessToken', 'action']) && get[0].payload.accessToken === TOKENS.S0001,
+      'PE-4 リンクで開くと一覧をPOST（本文はaction・accessTokenだけ。studentId・exam_yearは送らない）');
+    check_(get[0].url.indexOf('pe1_') === -1 && sb.fetchState.calls.every((c) => c.method === 'POST' || String(c.url).indexOf('pe1_') === -1), 'PE-L1 トークンをURL queryに載せない（GET通信にトークンが一度も出ない）');
+    check_(sb.location.hash === '' && sb.historyLog.length === 1 && sb.historyLog[0] === '/student-score-app/index.html', 'PE-L2 開いた直後にURLからfragment（#pe=…）を除去（history.replaceState）');
+    check_(active(sb, 'private-exams') && el(sb, 'privateExamsStudentLabel').textContent === '合成中3一 さん', 'PE-4b step-private-examsへ遷移・serverの表示名を表示');
     check_(cards(sb).length === 1 && card(sb, 0).title.textContent === '私立受験校 1（未保存）' && card(sb, 0).school.value === '', 'PE-5 0件なら空の「私立受験校 1」を1つ表示');
-    check_(el(sb, 'addPrivateExamBtn').hidden === false, 'PE-5b 0件でも「受験校を追加」を表示');
+    check_(el(sb, 'addPrivateExamBtn').hidden === false && el(sb, 'reloadPrivateExamsBtn').hidden === false, 'PE-5b 0件でも「受験校を追加」「再取得」を表示');
     check_(/学校HP・募集要項を確認して/.test(fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8')), 'PE-5c 学校HP・募集要項を確認する案内文がある');
   }
+  {
+    const be = makeBackend();
+    const sb = loadSandbox(peHandlers(be), { hash: '#pe=not-a-valid-token' });
+    await tick(8);
+    check_(calls(sb, 'listStudentPrivateExams').length === 0 && sb.location.hash === '' && active(sb, 'private-exams') && /この専用リンクは使えません/.test(el(sb, 'privateExamsMessage').textContent),
+      'PE-L3 形式不正のリンク: 通信せず・URLから除去・「使えません」を表示');
+    check_(cards(sb).length === 0 && el(sb, 'addPrivateExamBtn').hidden === true, 'PE-L3b 形式不正のリンクでは入力欄を出さない');
+  }
+  {
+    const be = makeBackend();
+    be.revoke('S0001');
+    const sb = loadSandbox(peHandlers(be), { hash: '#pe=' + TOKENS.S0001 });
+    await tick(8);
+    check_(calls(sb, 'listStudentPrivateExams').length === 1 && /この専用リンクは使えません/.test(el(sb, 'privateExamsMessage').textContent) && cards(sb).length === 0 && el(sb, 'addPrivateExamBtn').hidden === true && el(sb, 'reloadPrivateExamsBtn').hidden === true,
+      'PE-L4 失効・再発行前のリンク（serverが拒否）: 入力欄・追加・再取得を出さない');
+    sb.context.ScoreAppUi.reloadPrivateExams();
+    sb.context.ScoreAppUi.addPrivateExamRow();
+    await tick(8);
+    check_(calls(sb, 'listStudentPrivateExams').length === 1 && cards(sb).length === 0, 'PE-L4b 拒否後はトークンを破棄（再取得・追加しても通信しない）');
+  }
 
-  // 6-7 既存1件・複数件
+  // 6-7 Existing one / several rows
   {
     const be = makeBackend();
     be.seed('S0001', [{ schoolName: '合成私立A高校', courseName: '特進', examDate: '2027-02-10' }]);
@@ -435,12 +531,11 @@ async function runPrivateExamTests() {
     check_(c0.title.textContent === '私立受験校 1' && c0.saveBtn.textContent === 'この内容で更新する', 'PE-6b 既存行は「更新」ボタン');
     be.seed('S0002', [{ schoolName: '合成私立B', examDate: '2027-02-10' }, { schoolName: '合成私立C', examDate: '2027-02-12' }, { schoolName: '合成私立D', examDate: '2027-01-22' }]);
     sb.context.ScoreAppUi.backToTestsFromPrivateExams();
-    sb.context.ScoreAppUi.backToSearch();
     await openPrivateExams(sb, G3B);
-    check_(cards(sb).length === 3 && card(sb, 2).school.value === '合成私立D', 'PE-7 既存複数件をserverの順で表示');
+    check_(cards(sb).length === 3 && card(sb, 2).school.value === '合成私立D' && el(sb, 'privateExamsStudentLabel').textContent === '合成中3二 さん', 'PE-7 既存複数件をserverの順で表示');
   }
 
-  // 8-11 新規入力・保存・再取得・編集
+  // 8-11 New entry, save, reload, edit
   {
     const be = makeBackend();
     const sb = loadSandbox(peHandlers(be));
@@ -455,18 +550,18 @@ async function runPrivateExamTests() {
     check_(c0.saveBtn.disabled === true || card(sb, 0).saveBtn.disabled === true, 'PE-9a 保存中はボタンを無効化（二度押し防止）');
     await tick(8);
     const post = calls(sb, 'saveStudentPrivateExam');
-    check_(post.length === 1 && JSON.stringify(Object.keys(post[0].payload).sort()) === JSON.stringify(['action', 'courseName', 'examDate', 'schoolName', 'studentId']), 'PE-9 新規保存のPOSTは学校名・コース・受験日・studentIdだけ（privateExamId・exam_yearなし）');
+    check_(post.length === 1 && JSON.stringify(Object.keys(post[0].payload).sort()) === JSON.stringify(['accessToken', 'action', 'courseName', 'examDate', 'schoolName']),
+      'PE-9 新規保存のPOSTは学校名・コース・受験日・accessTokenだけ（studentId・privateExamId・exam_yearなし）');
     check_(post[0].payload.schoolName === '合成私立A高校', 'PE-9b 学校名の前後空白を除いて送る');
     c0 = card(sb, 0);
     check_(c0.title.textContent === '私立受験校 1' && c0.saveBtn.textContent === 'この内容で更新する' && /保存しました/.test(el(sb, 'privateExamsMessage').textContent), 'PE-9c 保存後は保存済み行として表示');
-    check_(c0.countdown.textContent === '受験まであと' + be.handlers.listStudentPrivateExams({ studentId: 'S0001' }).privateExams[0].daysRemaining + '日', 'PE-9d 表示の残り日数はserverのdaysRemainingと一致');
+    check_(c0.countdown.textContent === '受験まであと' + be.store.S0001.map((r) => daysBetween(TODAY, r.examDate))[0] + '日', 'PE-9d 表示の残り日数はserverのdaysRemainingと一致');
     sb.context.ScoreAppUi.reloadPrivateExams();
     await tick(8);
     check_(calls(sb, 'listStudentPrivateExams').length === 2 && cards(sb).length === 1 && card(sb, 0).school.value === '合成私立A高校', 'PE-10 再取得で同じ内容');
     sb.context.ScoreAppUi.backToTestsFromPrivateExams();
-    sb.context.ScoreAppUi.showPrivateExams();
-    await tick(8);
-    check_(card(sb, 0).date.value === '2027-02-10', 'PE-10b 画面を開き直しても同じ内容');
+    await openPrivateExams(sb, G3);
+    check_(card(sb, 0).date.value === '2027-02-10', 'PE-10b リンクを開き直しても同じ内容');
     c0 = card(sb, 0);
     c0.course.value = '進学';
     c0.saveBtn.click();
@@ -475,7 +570,7 @@ async function runPrivateExamTests() {
     check_(upd.payload.privateExamId === be.store.S0001[0].privateExamId && be.store.S0001.length === 1 && be.store.S0001[0].courseName === '進学', 'PE-11 編集は既存privateExamIdで更新（重複作成しない）');
   }
 
-  // 12 削除（確認あり）・13 上限
+  // 12 Delete (with confirm), 13 limit
   {
     const be = makeBackend({ max: 3 });
     be.seed('S0001', [{ schoolName: '合成私立A', examDate: '2027-02-10' }, { schoolName: '合成私立B', examDate: '2027-02-11' }]);
@@ -491,7 +586,7 @@ async function runPrivateExamTests() {
     card(sb, 0).deleteBtn.click();
     await tick(8);
     const del = calls(sb, 'deleteStudentPrivateExam');
-    check_(del.length === 1 && Object.keys(del[0].payload).sort().join(',') === 'action,privateExamId,studentId', 'PE-12b 削除は1件のIDだけを送る（一覧全体は送らない）');
+    check_(del.length === 1 && Object.keys(del[0].payload).sort().join(',') === 'accessToken,action,privateExamId', 'PE-12b 削除は1件のIDとaccessTokenだけを送る（一覧全体・studentIdは送らない）');
     check_(be.store.S0001.length === 1 && be.store.S0001[0].schoolName === '合成私立B' && cards(sb).length === 1, 'PE-12c 対象だけ削除し、他の受験校は変更しない');
     check_(card(sb, 0).school.value === '合成私立B（入力途中）', 'PE-12d 他の行の入力途中の値は残す');
     sb.context.ScoreAppUi.addPrivateExamRow();
@@ -503,7 +598,7 @@ async function runPrivateExamTests() {
     check_(cards(sb).length === 2 && calls(sb, 'deleteStudentPrivateExam').length === 1 && el(sb, 'addPrivateExamBtn').hidden === false, 'PE-13c 未保存の行の取り消しは通信なしで画面から消すだけ');
   }
 
-  // 14-16 countdown（当日・試験後）
+  // 14-16 countdown (exam day, after the exam)
   {
     const be = makeBackend({ today: '2027-02-10' });
     be.seed('S0001', [{ schoolName: '合成私立A', examDate: '2027-02-10' }, { schoolName: '合成私立B', examDate: '2027-02-08' }, { schoolName: '合成私立C', examDate: '2027-02-11' }]);
@@ -535,10 +630,10 @@ async function runPrivateExamTests() {
     check_(/入試年度/.test(card(sb, 0).message.textContent) && card(sb, 0).saveBtn.disabled === false && card(sb, 0).date.value === '2030-02-10', 'PE-17c serverの拒否理由を行に表示し、再入力できる');
   }
 
-  // 18-19 ambiguous POST・自動retryなし
+  // 18-19 ambiguous POST, no automatic retry
   {
     const be = makeBackend();
-    const sb = loadSandbox(peHandlers(be, { saveStudentPrivateExam: (p) => { be.handlers.saveStudentPrivateExam(p); return { __networkError: true, message: 'Failed to fetch' }; } }));
+    const sb = loadSandbox(peHandlers(be, { saveStudentPrivateExam: (p, m) => { be.handlers.saveStudentPrivateExam(p, m); return { __networkError: true, message: 'Failed to fetch' }; } }));
     await openPrivateExams(sb, G3);
     card(sb, 0).school.value = '合成私立A';
     card(sb, 0).date.value = '2027-02-10';
@@ -546,11 +641,21 @@ async function runPrivateExamTests() {
     await tick(12);
     check_(calls(sb, 'saveStudentPrivateExam').length === 1, 'PE-19 通信結果不明でもPOSTを自動再送しない（1回だけ）');
     check_(/保存結果を確認できませんでした。登録内容をもう一度確認してください。/.test(el(sb, 'privateExamsMessage').textContent), 'PE-18 通信結果不明の案内を表示');
-    check_(calls(sb, 'listStudentPrivateExams').length === 2 && cards(sb).length === 1 && card(sb, 0).title.textContent === '私立受験校 1' && card(sb, 0).school.value === '合成私立A', 'PE-18b GETで登録内容を読み直し、serverに保存済みならそれを表示');
+    check_(calls(sb, 'listStudentPrivateExams').length === 2 && cards(sb).length === 1 && card(sb, 0).title.textContent === '私立受験校 1' && card(sb, 0).school.value === '合成私立A', 'PE-18b 一覧を読み直し、serverに保存済みならそれを表示');
     check_(!/保存しました/.test(el(sb, 'privateExamsMessage').textContent), 'PE-18c 結果不明を保存成功として表示しない');
   }
+  {
+    const be = makeBackend();
+    be.seed('S0001', [{ schoolName: '合成私立A', examDate: '2027-02-10' }]);
+    const sb = loadSandbox(peHandlers(be, { deleteStudentPrivateExam: () => ({ __networkError: true, message: 'Failed to fetch' }) }));
+    await openPrivateExams(sb, G3);
+    sb.context.confirm = () => true;
+    card(sb, 0).deleteBtn.click();
+    await tick(12);
+    check_(calls(sb, 'deleteStudentPrivateExam').length === 1 && calls(sb, 'listStudentPrivateExams').length === 2, 'PE-19b 削除の通信結果不明も自動再送せず一覧を読み直す');
+  }
 
-  // 20-21 stale response・生徒切替reset
+  // 20-21 stale responses, student switch, back, reset
   {
     const be = makeBackend();
     be.seed('S0001', [{ schoolName: '前の生徒の私立', courseName: '特進', examDate: '2027-02-10' }]);
@@ -564,20 +669,25 @@ async function runPrivateExamTests() {
     sb.context.ScoreAppUi.reloadPrivateExams();
     await tick(2);
     sb.context.ScoreAppUi.backToTestsFromPrivateExams();
-    sb.context.ScoreAppUi.backToSearch();
-    check_(cards(sb).length === 0 && el(sb, 'privateExamsMessage').textContent === '' && el(sb, 'showPrivateExamsBtn').hidden === true, 'PE-21 生徒選択に戻ると前生徒の学校・日付・IDを画面から消す');
+    check_(active(sb, 'search') && cards(sb).length === 0 && el(sb, 'privateExamsMessage').textContent === '' && el(sb, 'showPrivateExamsBtn').hidden === true,
+      'PE-21 リンクで開いた画面の「戻る」は最初の画面へ戻り、前生徒の学校・日付・IDを画面から消す');
+    sb.context.ScoreAppUi.reloadPrivateExams();
+    await tick(4);
+    check_(sb.fetchState.calls.filter((c) => c.action === 'listStudentPrivateExams').length === 1, 'PE-21c 「戻る」でトークンを破棄（その後の再取得は通信しない）');
     sb.context.fetch = realFetch;
-    await selectFirstSearchResult_(sb, G3B.displayName);
-    sb.context.ScoreAppUi.showPrivateExams();
-    await tick(8);
+    await openPrivateExams(sb, G3B);
     release();
     await tick(12);
-    check_(cards(sb).length === 1 && card(sb, 0).school.value === '' && el(sb, 'privateExamsStudentLabel').textContent === '合成中3二 さん', 'PE-20 遅れて届いた前生徒のGET結果を新しい生徒の画面へ反映しない');
+    check_(cards(sb).length === 1 && card(sb, 0).school.value === '' && el(sb, 'privateExamsStudentLabel').textContent === '合成中3二 さん', 'PE-20 遅れて届いた前生徒の一覧結果を新しい生徒の画面へ反映しない');
     sb.context.ScoreAppUi.resetAll();
-    check_(cards(sb).length === 0 && el(sb, 'showPrivateExamsBtn').hidden === true, 'PE-21b resetAllでも私立受験校の表示を消す');
+    check_(cards(sb).length === 0 && el(sb, 'showPrivateExamsBtn').hidden === true && active(sb, 'search'), 'PE-21b resetAllでも私立受験校の表示を消す');
+    const listCallsBefore = calls(sb, 'listStudentPrivateExams').length;
+    sb.context.ScoreAppUi.reloadPrivateExams();
+    await tick(4);
+    check_(calls(sb, 'listStudentPrivateExams').length === listCallsBefore && el(sb, 'privateExamsStudentLabel').textContent === '', 'PE-21d resetAll後はトークンなし（再取得しても通信しない・氏名ラベルも消す）');
   }
 
-  // 20b 保存中に生徒が切り替わった場合
+  // 20b student switched while saving
   {
     const be = makeBackend();
     const sb = loadSandbox(peHandlers(be));
@@ -592,29 +702,73 @@ async function runPrivateExamTests() {
     await tick(2);
     sb.context.fetch = realFetch;
     sb.context.ScoreAppUi.backToTestsFromPrivateExams();
-    sb.context.ScoreAppUi.backToSearch();
     await openPrivateExams(sb, G3B);
     release();
     await tick(12);
     check_(cards(sb).length === 1 && card(sb, 0).school.value === '' && !/保存しました/.test(el(sb, 'privateExamsMessage').textContent), 'PE-20b 保存中に生徒を切り替えたら、前生徒の保存応答を反映しない');
   }
 
-  // 22-23 既存機能の非回帰
+  // L. Token disposal on name selection, pagehide
+  {
+    const be = makeBackend();
+    be.seed('S0001', [{ schoolName: '合成私立A', examDate: '2027-02-10' }]);
+    const sb = loadSandbox(peHandlers(be));
+    await openPrivateExams(sb, G3);
+    sb.context.ScoreAppUi.resetAll();
+    await selectFirstSearchResult_(sb, G3B.displayName);
+    sb.context.ScoreAppUi.showPrivateExams();
+    await tick(8);
+    check_(calls(sb, 'listStudentPrivateExams').length === 1 && cards(sb).length === 0 && /専用リンクで開いてください/.test(el(sb, 'privateExamsMessage').textContent),
+      'PE-L5 リンクで使った後に氏名検索で別の生徒を選んでも、前のリンクの権限は残らない');
+  }
+  {
+    const be = makeBackend();
+    be.seed('S0001', [{ schoolName: '合成私立A', examDate: '2027-02-10' }]);
+    const sb = loadSandbox(peHandlers(be));
+    await openPrivateExams(sb, G3);
+    sb.fire('pagehide');
+    check_(cards(sb).length === 0 && active(sb, 'search') && el(sb, 'privateExamsStudentLabel').textContent === '', 'PE-L6 pagehideで画面の私立受験校情報を消す');
+    sb.context.ScoreAppUi.reloadPrivateExams();
+    await tick(4);
+    check_(calls(sb, 'listStudentPrivateExams').length === 1, 'PE-L6b pagehideでトークンを破棄（復帰後に再取得しても通信しない）');
+  }
+  {
+    const be = makeBackend();
+    const sb = loadSandbox(peHandlers(be, { saveStudentPrivateExam: () => ({ __networkError: true, message: 'Failed to fetch' }) }), { hash: '#pe=' + TOKENS.S0001 });
+    await tick(8);
+    card(sb, 0).school.value = '合成私立A';
+    card(sb, 0).date.value = '2027-02-10';
+    card(sb, 0).saveBtn.click();
+    await tick(12);
+    sb.fire('pagehide');
+    const tok = TOKENS.S0001;
+    const leaked = sb.storageLog.concat(sb.consoleLog).filter((m) => m.indexOf(tok) !== -1 || m.indexOf(tok.slice(4, 20)) !== -1);
+    check_(leaked.length === 0 && sb.storageLog.filter((m) => /setItem|cookie\.set/.test(m)).length === 0, 'PE-L7 トークンをlocalStorage・sessionStorage・Cookie・consoleへ出さない（診断ログ発生時も）');
+    check_(sb.consoleLog.length > 0, 'PE-L7b（前提）通信エラー時の診断ログは出ている（その中にもトークンなし）');
+    const code = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8').replace(/\/\/.*$/gm, '');
+    check_(!/localStorage|sessionStorage|document\.cookie/.test(code), 'PE-L8 app.jsはlocalStorage・sessionStorage・Cookieを使わない（静的確認）');
+    const apiCode = fs.readFileSync(path.join(PUBLIC_DIR, 'api.js'), 'utf8');
+    check_(/var ctx = \{ requestId: generateRequestId_\(\), action: action, method: 'POST' \};/.test(apiCode), 'PE-L9 api.jsのPOST診断ログはaction名だけ（本文＝トークンを含めない）');
+  }
+
+  // 22-23 Existing features unchanged
   {
     const be = makeBackend();
     const sb = loadSandbox(peHandlers(be, {
       getGradeHistory: () => ({ ok: true, record: null })
     }));
-    await openPrivateExams(sb, G3);
+    await selectFirstSearchResult_(sb, G3.displayName);
+    sb.context.ScoreAppUi.showPrivateExams();
+    await tick(4);
     sb.context.ScoreAppUi.backToTestsFromPrivateExams();
-    check_(sb.document.getElementById('step-tests').classList.contains('active') && el(sb, 'testList').children.length === 1 && el(sb, 'showPrivateExamsBtn').hidden === false, 'PE-22a 戻るでテスト一覧へ（導線は中3のまま表示）');
+    check_(active(sb, 'tests') && el(sb, 'testList').children.length === 1 && el(sb, 'showPrivateExamsBtn').hidden === false, 'PE-22a 氏名選択からの案内画面の「戻る」でテスト一覧へ（導線は中3のまま表示）');
     sb.context.ScoreAppUi.showGradeInput();
-    check_(sb.document.getElementById('step-grade-select').classList.contains('active') && el(sb, 'showGradeInputBtn').hidden === false, 'PE-22 内申点（9教科評定）の導線は無変更');
+    check_(active(sb, 'grade-select') && el(sb, 'showGradeInputBtn').hidden === false, 'PE-22 内申点（9教科評定）の導線は無変更');
     sb.context.ScoreAppUi.backToTestsFromGrade();
     el(sb, 'testList').children[0].click();
     await tick();
-    check_(sb.document.getElementById('step-score').classList.contains('active'), 'PE-23 点数入力（テスト選択→点数入力）は無変更');
-    check_(calls(sb, 'saveStudentPrivateExam').length === 0 && calls(sb, 'deleteStudentPrivateExam').length === 0, 'PE-23b 私立受験校の画面を開くだけでは保存・削除を送らない');
+    check_(active(sb, 'score'), 'PE-23 点数入力（テスト選択→点数入力）は無変更');
+    check_(calls(sb, 'saveStudentPrivateExam').length === 0 && calls(sb, 'deleteStudentPrivateExam').length === 0 && calls(sb, 'listStudentPrivateExams').length === 0, 'PE-23b 私立受験校の画面を開くだけでは保存・削除を送らない');
   }
 }
 
