@@ -236,7 +236,8 @@ window.ScoreApi = (function () {
 
   // SCORE-API-DEVICE-ACCESS-S1: the per-student private exam actions (B3) authenticate with their own link token
   // (accessToken) only. The classroom device key is NEVER sent with them (and the server would not accept it for them).
-  var PRIVATE_EXAM_ACTIONS_ = ['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam'];
+  // SCORE-EDIT-LOCK-S2: + completeStudentPrivateExams (入力完了, B3 link only).
+  var PRIVATE_EXAM_ACTIONS_ = ['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'];
   var NO_DEVICE_KEY_ACTIONS_ = ['ping'].concat(PRIVATE_EXAM_ACTIONS_);
   var VERIFY_ACTION_ = 'verifyDeviceAccess';
 

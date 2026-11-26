@@ -216,6 +216,8 @@
   <div id="privateExamsMessage" class="message"></div>
   <div id="privateExamList"></div>
   <button class="big-button secondary" id="addPrivateExamBtn" onclick="ScoreAppUi.addPrivateExamRow()">受験校を追加</button>
+  <!-- SCORE-EDIT-LOCK-S2: 入力完了 locks the list; after that only the teacher can change it (or allow a re-edit). -->
+  <button class="big-button" id="completePrivateExamsBtn" hidden onclick="ScoreAppUi.completePrivateExams()">入力を完了する（この後は自分で変更できません）</button>
   <button class="big-button secondary" id="reloadPrivateExamsBtn" onclick="ScoreAppUi.reloadPrivateExams()">最新の登録内容を再取得</button>
   <button class="big-button secondary" onclick="ScoreAppUi.backToTestsFromPrivateExams()">戻る</button>
 </div>

@@ -373,7 +373,8 @@
     state.availableTests.forEach(function (t) {
       var item = document.createElement('div');
       item.className = 'tap-item';
-      item.textContent = t.testName;
+      // SCORE-EDIT-LOCK-S2: resubmit = a registered test the teacher allowed the student to enter again (once).
+      item.textContent = t.testName + (t.resubmit ? '（先生の許可で修正）' : '');
       item.onclick = function () { selectTest(t); };
       container.appendChild(item);
     });
@@ -713,6 +714,7 @@
     document.getElementById('hd_total').textContent = formatHistoryPointValue_(entry.five_subject_total);
     fillHistoryRankInputs_(entry);
     showMessage('hdRankMessage', '', '');
+    applyHistoryRankLock_(entry, true);
 
     goToStep('score-history-detail');
     fetchHistoryFeedback_(entry.test_id);
@@ -725,6 +727,28 @@
       var value = entry[f.snakeKey];
       document.getElementById(f.id).value = (typeof value === 'number') ? String(value) : '';
     });
+  }
+
+  // SCORE-EDIT-LOCK-S2: a rank that is already registered can't be changed by the student (blank ones can still be
+  // entered later). With the teacher's permission (entry.edit_granted) everything is editable once. The server enforces
+  // the same rule; this only avoids showing inputs that would be rejected.
+  var EDIT_LOCKED_HINT_ = '修正が必要な場合は先生に伝えてください。';
+  function applyHistoryRankLock_(entry, showHint) {
+    var granted = !!(entry && entry.edit_granted === true);
+    var allFilled = true;
+    HISTORY_RANK_FIELDS.forEach(function (f) {
+      var filled = typeof entry[f.snakeKey] === 'number';
+      if (!filled) allFilled = false;
+      document.getElementById(f.id).disabled = filled && !granted;
+    });
+    var btn = document.getElementById('saveHistoryRankBtn');
+    btn.hidden = allFilled && !granted;
+    if (!showHint) return;
+    if (granted) showMessage('hdRankMessage', 'info', '先生の許可で、登録済みの順位も修正できます（保存すると元に戻ります）。');
+    else if (allFilled) showMessage('hdRankMessage', 'info', '学年順位は登録済みです。' + EDIT_LOCKED_HINT_);
+    else if (HISTORY_RANK_FIELDS.some(function (f) { return typeof entry[f.snakeKey] === 'number'; })) {
+      showMessage('hdRankMessage', 'info', '登録済みの順位は変更できません（空欄の教科だけ入力できます）。' + EDIT_LOCKED_HINT_);
+    }
   }
 
   // Phase 2A feedbackの後日取得。renderDoneFeedback_と同じrenderFeedbackList_を再利用するだけで、
@@ -808,6 +832,7 @@
       var idx = state.scoreHistory.findIndex(function (e) { return e.test_id === testId; });
       if (idx !== -1) state.scoreHistory[idx] = result.history;
       fillHistoryRankInputs_(result.history);
+      applyHistoryRankLock_(result.history, false); // S2: saved values are locked again (a permission is used up)
       showMessage('hdRankMessage', 'success', '学年順位を保存しました。');
     });
   }
@@ -1040,6 +1065,7 @@
       state.gradeInput.term = term;
       state.gradeInput.fetched = true;
       state.gradeInput.existingRecord = result.record; // nullまたはrecordオブジェクト
+      state.gradeInput.editGranted = result.editGranted === true; // SCORE-EDIT-LOCK-S2
       state.gradeInput.expectedRevision = result.record ? result.record.revision : 0;
       callback(true);
     });
@@ -1052,7 +1078,20 @@
       var el = document.getElementById('g_' + key);
       var value = record ? record.subjects[key] : null;
       el.value = (typeof value === 'number') ? String(value) : '';
+      // SCORE-EDIT-LOCK-S2: a registered subject is read-only for the student unless the teacher allowed a re-edit.
+      el.disabled = !!record && typeof value === 'number' && !state.gradeInput.editGranted;
     });
+    var allFilled = !!record && GRADE_SUBJECT_KEYS.every(function (key) { return typeof record.subjects[key] === 'number'; });
+    document.getElementById('gradeFormConfirmBtn').hidden = allFilled && !state.gradeInput.editGranted;
+  }
+
+  function gradeLockNotice_() {
+    var record = state.gradeInput.existingRecord;
+    if (!record) return '';
+    if (state.gradeInput.editGranted) return '先生の許可で、登録済みの教科も修正できます（保存すると元に戻ります）。';
+    var allFilled = GRADE_SUBJECT_KEYS.every(function (key) { return typeof record.subjects[key] === 'number'; });
+    return allFilled ? '内申点は登録済みです。修正が必要な場合は先生に伝えてください。'
+      : '登録済みの教科は変更できません（空欄の教科だけ入力できます）。修正が必要な場合は先生に伝えてください。';
   }
 
   function goToGradeForm() {
@@ -1069,7 +1108,8 @@
       document.getElementById('gradeFormLabel').textContent =
         state.selectedStudent.displayName + ' さん / ' + year + '年度 ' + gradeLevel + ' ' + term;
       applyGradeFormFromState_();
-      showMessage('gradeFormMessage', '', '');
+      var notice = gradeLockNotice_();
+      showMessage('gradeFormMessage', notice ? 'info' : '', notice);
       goToStep('grade-form');
     });
   }
@@ -1366,6 +1406,8 @@
     return {
       seq: privateExamRequestSeq_,
       loaded: false, // true = 直近のGETが成功した（0件を含む）。失敗時は未登録とみなさない
+      entryState: 'open', // SCORE-EDIT-LOCK-S2: 'open' (入力中・許可中) | 'locked' (入力完了・登録済み). Server decides.
+      editGranted: false,
       today: null, // server(Asia/Tokyo)の今日。残り日数の表示はこの日付を基準にする
       maxPrivateExams: 0,
       rows: [], // {key, privateExamId|null, schoolName, courseName, examDate, message}
@@ -1492,8 +1534,12 @@
       message.textContent = row.message || '';
       card.appendChild(message);
 
+      var locked = pe.entryState === 'locked';
+      if (locked) { school.disabled = true; course.disabled = true; date.disabled = true; }
+
       var saveBtn = document.createElement('button');
       saveBtn.className = 'big-button';
+      saveBtn.hidden = locked;
       saveBtn.textContent = row.privateExamId ? 'この内容で更新する' : 'この受験校を保存する';
       saveBtn.disabled = pe.busy;
       saveBtn.onclick = function () { savePrivateExamRow_(row.key); };
@@ -1501,6 +1547,7 @@
 
       var deleteBtn = document.createElement('button');
       deleteBtn.className = 'big-button secondary';
+      deleteBtn.hidden = locked;
       deleteBtn.textContent = row.privateExamId ? 'この受験校の登録を削除する' : '入力を取り消す';
       deleteBtn.disabled = pe.busy;
       deleteBtn.onclick = function () { deletePrivateExamRow_(row.key); };
@@ -1510,9 +1557,13 @@
       privateExamRowEls_[row.key] = { school: school, course: course, date: date, message: message, saveBtn: saveBtn, deleteBtn: deleteBtn };
     });
     var addBtn = document.getElementById('addPrivateExamBtn');
-    var canAdd = !!privateExamAccess_ && pe.loaded && pe.rows.length < pe.maxPrivateExams;
+    var canAdd = !!privateExamAccess_ && pe.loaded && pe.entryState !== 'locked' && pe.rows.length < pe.maxPrivateExams;
     addBtn.hidden = !canAdd;
     addBtn.disabled = pe.busy;
+    // SCORE-EDIT-LOCK-S2: 入力完了 is offered only while the list is open and has at least one saved school.
+    var completeBtn = document.getElementById('completePrivateExamsBtn');
+    completeBtn.hidden = !(privateExamAccess_ && pe.loaded && pe.entryState !== 'locked' && pe.rows.some(function (r) { return !!r.privateExamId; }));
+    completeBtn.disabled = pe.busy;
     var reloadBtn = document.getElementById('reloadPrivateExamsBtn');
     reloadBtn.hidden = !privateExamAccess_;
     reloadBtn.disabled = pe.busy;
@@ -1563,9 +1614,58 @@
         document.getElementById('privateExamsStudentLabel').textContent = result.displayName + ' さん';
       }
       pe.rows = (result.privateExams || []).map(privateExamRowFromServer_);
-      if (!pe.rows.length) pe.rows.push(privateExamDraftRow_());
+      applyPrivateExamEntryState_(result);
+      if (!pe.rows.length && pe.entryState !== 'locked') pe.rows.push(privateExamDraftRow_());
       renderPrivateExams_();
-      showMessage('privateExamsMessage', noticeType || '', noticeText || '');
+      var lockNote = privateExamLockNotice_();
+      showMessage('privateExamsMessage', noticeType || (lockNote ? 'info' : ''), [noticeText || '', lockNote].filter(Boolean).join('\n'));
+    });
+  }
+
+  // SCORE-EDIT-LOCK-S2
+  function applyPrivateExamEntryState_(result) {
+    state.privateExams.entryState = result.entryState === 'locked' ? 'locked' : 'open';
+    state.privateExams.editGranted = result.editGranted === true;
+  }
+  function privateExamLockNotice_() {
+    var pe = state.privateExams;
+    if (pe.entryState === 'locked') return '私立受験校は入力完了（登録済み）です。修正が必要な場合は先生に伝えてください。';
+    if (pe.editGranted) return '先生の許可で修正できます。直し終わったら「入力を完了する」を押してください。';
+    return '';
+  }
+
+  // 入力完了: locks the whole list (the server checks the link and the state). Exactly one request, no automatic resend.
+  function completePrivateExams() {
+    var pe = state.privateExams;
+    if (pe.busy || !privateExamAccess_ || !pe.loaded || pe.entryState === 'locked') return;
+    syncPrivateExamRowsFromDom_();
+    var unsaved = pe.rows.some(function (r) { return !r.privateExamId && (String(r.schoolName || '').trim() || String(r.examDate || '').trim()); });
+    if (unsaved) {
+      showMessage('privateExamsMessage', '', '保存していない受験校があります。保存するか「入力を取り消す」を押してから、入力を完了してください。');
+      return;
+    }
+    if (!window.confirm('入力を完了すると、この一覧は自分では変更できなくなります（修正は先生に頼みます）。完了しますか？')) return;
+    var token = privateExamAccess_.token;
+    var seq = pe.seq;
+    pe.busy = true;
+    renderPrivateExams_();
+    showMessage('privateExamsMessage', 'info', '送信中…');
+    ScoreApi.post('completeStudentPrivateExams', { accessToken: token }).then(function (result) {
+      if (!isPrivateExamResponseCurrent_(token, seq)) return;
+      pe.busy = false;
+      if (!result.ok && result.errorCode === PRIVATE_EXAM_ACCESS_DENIED_CODE_) {
+        handlePrivateExamAccessDenied_(result);
+        return;
+      }
+      if (!result.ok) {
+        // Unknown result or a clear rejection: show the server's current state instead of sending again.
+        loadPrivateExams_(isAmbiguousNetworkFailure_(result) ? PRIVATE_EXAM_AMBIGUOUS_MESSAGE : result.error);
+        return;
+      }
+      pe.rows = (result.privateExams || []).map(privateExamRowFromServer_);
+      applyPrivateExamEntryState_(result);
+      renderPrivateExams_();
+      showMessage('privateExamsMessage', 'success', '入力を完了しました。修正が必要な場合は先生に伝えてください。');
     });
   }
 
@@ -1598,6 +1698,7 @@
     });
     pe.today = result.today;
     pe.maxPrivateExams = result.maxPrivateExams;
+    applyPrivateExamEntryState_(result); // SCORE-EDIT-LOCK-S2
     pe.rows = (result.privateExams || []).map(function (item) {
       var fresh = privateExamRowFromServer_(item);
       var prev = kept[item.privateExamId];
@@ -1650,6 +1751,7 @@
           loadPrivateExams_(PRIVATE_EXAM_AMBIGUOUS_MESSAGE);
           return;
         }
+        if (result.errorCode === 'EDIT_LOCKED') { loadPrivateExams_(result.error); return; } // S2: show the locked list
         syncPrivateExamRowsFromDom_();
         row.message = result.error + '\n直し方が分からない場合は先生に伝えてください。';
         renderPrivateExams_();
@@ -1898,6 +2000,7 @@
   window.ScoreAppUi = {
     // SCORE-API-DEVICE-ACCESS-S1: 教室端末の登録
     registerDevice: registerDevice,
+    completePrivateExams: completePrivateExams, // SCORE-EDIT-LOCK-S2
     unregisterDevice: unregisterDevice,
     onStudentSearchInput: onStudentSearchInput,
     goToConfirm: goToConfirm,

@@ -288,7 +288,8 @@ async function search(sb, kw) {
     check_(!/localStorage|sessionStorage|document\.cookie/.test(app), 'D9-1 app.jsはstorageを直接使わない（端末キーはdevice-auth.jsだけが扱う）');
     check_(!/console\./.test(dev) && !/innerHTML/.test(dev), 'D9-2 device-auth.jsはconsole・innerHTMLを使わない');
     check_(/ScoreApi\.get\('ping'/.test(app) && (app.match(/ScoreApi\.get\(/g) || []).length === 1, 'D9-3 app.jsのGETはpingだけ');
-    check_(/var PRIVATE_EXAM_ACTIONS_ = \['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam'\];/.test(api), 'D9-4 api.jsはB3の3 actionに端末キーを付けない（固定リスト）');
+    // SCORE-EDIT-LOCK-S2 (expectation changed): the B3 list gained completeStudentPrivateExams (入力完了, B3 link only).
+    check_(/var PRIVATE_EXAM_ACTIONS_ = \['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'\];/.test(api), 'D9-4 api.jsはB3の4 action（S2の入力完了を含む）に端末キーを付けない（固定リスト）');
     check_(/<script src="device-auth\.js"><\/script>\r?\n<script src="api\.js"><\/script>/.test(html), 'D9-5 index.htmlはapi.jsより前にdevice-auth.jsを読み込む');
     check_(/id="deviceKeyInput"[^>]*type="password"|type="password"[^>]*id="deviceKeyInput"/.test(html) && /id="deviceKeyInput"[^>]*autocomplete="off"/.test(html), 'D9-6 端末キー入力欄はpassword・autocomplete=off');
     check_(/<div id="step-device" class="step active">/.test(html) && /<div id="step-search" class="step">/.test(html), 'D9-7 HTMLの初期表示は端末登録画面（名前検索は登録確認後にJSが出す）');
