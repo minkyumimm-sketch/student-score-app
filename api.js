@@ -234,17 +234,96 @@ window.ScoreApi = (function () {
     return performGetWithRetry_(action, url, requestId);
   }
 
+  // SCORE-API-DEVICE-ACCESS-S1: the per-student private exam actions (B3) authenticate with their own link token
+  // (accessToken) only. The classroom device key is NEVER sent with them (and the server would not accept it for them).
+  var PRIVATE_EXAM_ACTIONS_ = ['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam'];
+  var NO_DEVICE_KEY_ACTIONS_ = ['ping'].concat(PRIVATE_EXAM_ACTIONS_);
+  var VERIFY_ACTION_ = 'verifyDeviceAccess';
+
+  function usesDeviceKey_(action) {
+    return NO_DEVICE_KEY_ACTIONS_.indexOf(action) === -1;
+  }
+
+  // Builds the POST body. For device-protected actions the stored device key is added (body only, never a URL).
+  function buildPostBody_(action, payload) {
+    var body = Object.assign({ action: action }, payload || {});
+    if (usesDeviceKey_(action)) {
+      // verifyDeviceAccess sends the key being registered (not yet stored); every other action sends the stored key.
+      if (action !== VERIFY_ACTION_) {
+        var key = (window.DeviceAuth && typeof window.DeviceAuth.getKey === 'function') ? window.DeviceAuth.getKey() : null;
+        if (key) body.deviceKey = key; else delete body.deviceKey;
+      }
+    } else {
+      delete body.deviceKey;
+    }
+    return JSON.stringify(body);
+  }
+
+  // The server refused the device (missing / revoked / reissued / expired key): let DeviceAuth forget the key and reset
+  // the screen. The result is still returned to the caller as-is (no retry).
+  function watchDeviceDenied_(action, promise) {
+    if (!usesDeviceKey_(action) || action === VERIFY_ACTION_) return promise;
+    return promise.then(function (result) {
+      if (window.DeviceAuth && window.DeviceAuth.isDenied(result)) window.DeviceAuth.handleDenied();
+      return result;
+    });
+  }
+
+  function postOnce_(action, payload, baseOverride, ctx, retryOpts) {
+    return normalizeResult_(fetch(baseOverride || baseUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: buildPostBody_(action, payload)
+    }), ctx, retryOpts);
+  }
+
   // NET-2D: POSTはtimeout・retryとも一切追加しない（submitStudentScore等の非冪等な保存を
   // 含むため、通信失敗時の自動再送は常に禁止。fetch回数は常に1のまま、既存契約を完全維持）。
   function post(action, payload, baseOverride) {
     var ctx = { requestId: generateRequestId_(), action: action, method: 'POST' };
-    var body = JSON.stringify(Object.assign({ action: action }, payload || {}));
-    return normalizeResult_(fetch(baseOverride || baseUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: body
-    }), ctx);
+    return watchDeviceDenied_(action, postOnce_(action, payload, baseOverride, ctx));
   }
 
-  return { get: get, post: post };
+  // SCORE-API-DEVICE-ACCESS-S1: the read-only actions that used to be GET (roster search, test list, score history,
+  // feedback, growth, grade history, average-input reads) are now POST + device key. They are read-only, so they keep the
+  // GET path's NET-2D behaviour: the request is cut off at GET_TIMEOUT_MS, and a reply that could not be read as JSON is
+  // retried once. A JSON business response, including a device denial, is never retried.
+  function read(action, params, baseOverride) {
+    var requestId = generateRequestId_();
+    function attempt(n) {
+      var ctx = { requestId: requestId, action: action, method: 'POST', attempt: n, maxAttempts: GET_MAX_ATTEMPTS, timeoutMs: GET_TIMEOUT_MS };
+      var fetchPromise = postWithTimeout_(baseOverride || baseUrl(), buildPostBody_(action, params), GET_TIMEOUT_MS);
+      return normalizeResult_(fetchPromise, ctx, { classify: true }).then(function (outcome) {
+        if (outcome.retryInfo.shouldRetry && n < GET_MAX_ATTEMPTS) {
+          return delay_(GET_RETRY_DELAY_MS).then(function () { return attempt(n + 1); });
+        }
+        return outcome.result;
+      });
+    }
+    return watchDeviceDenied_(action, attempt(1));
+  }
+
+  function postWithTimeout_(url, body, timeoutMs) {
+    var opts = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body };
+    if (typeof AbortController !== 'undefined') {
+      var controller = new AbortController();
+      var timer = setTimeout(function () { controller.abort(); }, timeoutMs);
+      opts.signal = controller.signal;
+      return fetch(url, opts).then(function (res) {
+        clearTimeout(timer);
+        return res;
+      }, function (err) {
+        clearTimeout(timer);
+        if (err && err.name === 'AbortError') {
+          var timeoutErr = new Error('timeout');
+          timeoutErr.name = 'TimeoutError';
+          throw timeoutErr;
+        }
+        throw err;
+      });
+    }
+    return fetch(url, opts);
+  }
+
+  return { get: get, post: post, read: read };
 })();

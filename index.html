@@ -9,10 +9,22 @@
 <body>
 <h1>点数入力</h1>
 
-<div id="step-search" class="step active">
+<!-- SCORE-API-DEVICE-ACCESS-S1: the app works only on a classroom device a teacher registered (once per tablet).
+     Until then the name search, scores and grades are not shown. The per-student private exam link (#pe=...) works
+     without registration (it is a separate credential). -->
+<div id="step-device" class="step active">
+  <div class="hint" id="deviceNotice">この端末はまだ登録されていません。先生に端末登録を依頼してください。</div>
+  <div class="hint">先生用：端末登録</div>
+  <input type="password" id="deviceKeyInput" placeholder="端末キー" autocomplete="off" autocapitalize="off" spellcheck="false" />
+  <div id="deviceMessage" class="message"></div>
+  <button id="deviceRegisterBtn" class="big-button" onclick="ScoreAppUi.registerDevice()">この端末を登録する</button>
+</div>
+
+<div id="step-search" class="step">
   <div class="hint">名前を入力してください。</div>
   <input type="text" id="studentSearch" placeholder="氏名" oninput="ScoreAppUi.onStudentSearchInput()" />
   <div id="studentList" class="tap-list"></div>
+  <button id="deviceUnregisterBtn" class="big-button secondary" onclick="ScoreAppUi.unregisterDevice()">先生用：この端末の登録を解除</button>
 </div>
 
 <div id="step-tests" class="step">
@@ -266,6 +278,7 @@
 </div>
 
 <script src="config.js"></script>
+<script src="device-auth.js"></script>
 <script src="api.js"></script>
 <script src="app.js"></script>
 </body>

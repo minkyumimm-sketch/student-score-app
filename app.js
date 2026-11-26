@@ -136,7 +136,7 @@
 
   function startTopCandidatePreload_(studentId) {
     var entry = { studentId: studentId, status: 'pending', result: null, timestamp: Date.now() };
-    entry.promise = ScoreApi.get('listAvailableTests', { studentId: studentId }).then(function (result) {
+    entry.promise = ScoreApi.read('listAvailableTests', { studentId: studentId }).then(function (result) {
       entry.status = 'resolved';
       entry.result = result;
       return result;
@@ -234,7 +234,10 @@
     });
   }
 
+  // SCORE-API-DEVICE-ACCESS-S1: on an unregistered device, every screen except the per-student private exam screen (B3
+  // link, a separate credential) falls back to the device registration screen.
   function goToStep(name) {
+    if (name !== 'device' && name !== 'private-exams' && !(window.DeviceAuth && window.DeviceAuth.isRegistered())) name = 'device';
     state.currentStep = name;
     document.querySelectorAll('.step').forEach(function (el) { el.classList.remove('active'); });
     document.getElementById('step-' + name).classList.add('active');
@@ -257,7 +260,7 @@
       return;
     }
     searchTimer = setTimeout(function () {
-      ScoreApi.get('searchScoreEntryStudents', { keyword: keyword }).then(function (result) {
+      ScoreApi.read('searchScoreEntryStudents', { keyword: keyword }).then(function (result) {
         // PERF-3B: 応答が返ってくる前に検索語が変わっていたら、古い応答を反映しない
         // （stale response guard。checkAverageInputMember_等、他箇所の既存パターンと同じ考え方）。
         var currentKeyword = document.getElementById('studentSearch').value.trim();
@@ -306,7 +309,7 @@
   // 通常点数入力は引き続き利用できる。安全側として「担当者ボタンを出さない」に倒すだけ）。
   function checkAverageInputMember_() {
     var studentId = state.selectedStudent.studentId;
-    ScoreApi.get('isAverageInputMember', { studentId: studentId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
+    ScoreApi.read('isAverageInputMember', { studentId: studentId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
       .then(function (result) {
         // 判定結果が返ってくる前に生徒が切り替わっていたら、古い判定結果を反映しない。
         if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
@@ -349,13 +352,13 @@
       freshEntry.promise.then(function (result) {
         applyAvailableTestsResult_(studentId, result);
       }, function () {
-        ScoreApi.get('listAvailableTests', { studentId: studentId }).then(function (result) {
+        ScoreApi.read('listAvailableTests', { studentId: studentId }).then(function (result) {
           applyAvailableTestsResult_(studentId, result);
         });
       });
       return;
     }
-    ScoreApi.get('listAvailableTests', { studentId: studentId }).then(function (result) {
+    ScoreApi.read('listAvailableTests', { studentId: studentId }).then(function (result) {
       applyAvailableTestsResult_(studentId, result);
     });
   }
@@ -656,7 +659,7 @@
     showMessage('historyMessage', 'info', '読み込み中…');
     document.getElementById('historyList').innerHTML = '';
     var studentId = state.selectedStudent.studentId;
-    ScoreApi.get('getScoreHistory', { studentId: studentId }).then(function (result) {
+    ScoreApi.read('getScoreHistory', { studentId: studentId }).then(function (result) {
       // 取得結果が返ってくる前に生徒が切り替わっていたら、古い結果を反映しない。
       if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
       if (!result.ok) {
@@ -729,7 +732,7 @@
   // 失敗時はfeedbackブロックを単に空のままにする（完了画面の「0件なら何も追加表示しない」と同じ扱い）。
   function fetchHistoryFeedback_(testId) {
     var studentId = state.selectedStudent.studentId;
-    ScoreApi.get('getScoreFeedback', { studentId: studentId, testId: testId }).then(function (result) {
+    ScoreApi.read('getScoreFeedback', { studentId: studentId, testId: testId }).then(function (result) {
       // 応答が返る前に別の生徒・別のテストへ切り替わっていたら反映しない（stale防止）。
       if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
       if (!state.selectedHistoryEntry || state.selectedHistoryEntry.test_id !== testId) return;
@@ -742,7 +745,7 @@
   // 失敗時はrelativeGrowthブロックを非表示のままにする（完了画面のundefined/null時と同じ扱い）。
   function fetchHistoryRelativeGrowth_(testId) {
     var studentId = state.selectedStudent.studentId;
-    ScoreApi.get('getRelativeGrowth', { studentId: studentId, testId: testId }).then(function (result) {
+    ScoreApi.read('getRelativeGrowth', { studentId: studentId, testId: testId }).then(function (result) {
       if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
       if (!state.selectedHistoryEntry || state.selectedHistoryEntry.test_id !== testId) return;
       renderRelativeGrowthList_('historyRelativeGrowth', 'historyRelativeGrowthItems', result.ok ? result.relativeGrowth : null);
@@ -829,7 +832,7 @@
     document.getElementById('avgTestsStudentLabel').textContent = state.selectedStudent.displayName + ' さん';
     showMessage('avgTestsMessage', 'info', '読み込み中…');
     document.getElementById('avgTestList').innerHTML = '';
-    ScoreApi.get('listAverageInputTests', { studentId: state.selectedStudent.studentId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
+    ScoreApi.read('listAverageInputTests', { studentId: state.selectedStudent.studentId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
       .then(function (result) {
         if (!result.ok) {
           showMessage('avgTestsMessage', '', result.error);
@@ -876,7 +879,7 @@
     showMessage('avgFormMessage', 'info', '既存の平均を確認中…');
     goToStep('avg-form');
 
-    ScoreApi.get('getSchoolGradeAverage', { studentId: state.selectedStudent.studentId, testId: t.testId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
+    ScoreApi.read('getSchoolGradeAverage', { studentId: state.selectedStudent.studentId, testId: t.testId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
       .then(function (result) {
         // 取得結果が返ってくる前に選択テストが切り替わっていたら反映しない。
         if (!state.averageSelectedTest || state.averageSelectedTest.testId !== t.testId) return;
@@ -1023,7 +1026,7 @@
   // callback(ok)のokがtrueのときだけ呼び出し元は次の画面へ進んでよい。
   function fetchGradeHistory_(year, gradeLevel, term, errorMessageElId, callback) {
     var studentId = state.selectedStudent.studentId;
-    ScoreApi.get('getGradeHistory', { studentId: studentId, year: year, grade: gradeLevel, term: term }).then(function (result) {
+    ScoreApi.read('getGradeHistory', { studentId: studentId, year: year, grade: gradeLevel, term: term }).then(function (result) {
       // 応答が返る前に別の生徒へ切り替わっていたら反映しない（既存の他箇所と同じstale防止）。
       if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
       if (!result.ok) {
@@ -1753,6 +1756,64 @@
     focusStudentSearch_(); // UX-INPUT-2: 検索語・候補のclearはこれまでどおり維持したうえでfocusを当てる。
   }
 
+  // ===== SCORE-API-DEVICE-ACCESS-S1: 教室端末の登録 =====
+  // A teacher types the device key once on the tablet. The server checks it (verifyDeviceAccess) before it is stored.
+  // No automatic retry. The input is cleared right after the check, whatever the result.
+  var deviceRegisterBusy_ = false;
+
+  function showDeviceStep_(text, type) {
+    resetStudentDependentState_();
+    clearPrivateExamAccess_();
+    state.selectedStudent = null;
+    document.getElementById('studentSearch').value = '';
+    document.getElementById('studentList').innerHTML = '';
+    document.getElementById('deviceKeyInput').value = '';
+    showMessage('deviceMessage', type || '', text || '');
+    goToStep('device');
+  }
+
+  function registerDevice() {
+    if (deviceRegisterBusy_) return;
+    var input = document.getElementById('deviceKeyInput');
+    var key = window.DeviceAuth.normalizeInput(input.value);
+    if (!key) {
+      input.value = '';
+      showMessage('deviceMessage', 'error', '端末キーの形式が正しくありません。先生用の画面に表示されたキーをそのまま入力してください。');
+      return;
+    }
+    deviceRegisterBusy_ = true;
+    var btn = document.getElementById('deviceRegisterBtn');
+    btn.disabled = true;
+    showMessage('deviceMessage', '', '確認中…');
+    ScoreApi.post('verifyDeviceAccess', { deviceKey: key }).then(function (result) {
+      deviceRegisterBusy_ = false;
+      btn.disabled = false;
+      input.value = '';
+      if (!result || result.ok !== true) {
+        showMessage('deviceMessage', 'error', (result && result.errorCode === 'DEVICE_ACCESS_DENIED')
+          ? 'この端末キーは使えません。先生用の画面で発行された最新のキーを入力してください。'
+          : ((result && result.error) || '確認できませんでした。もう一度お試しください。'));
+        return;
+      }
+      window.DeviceAuth.setKey(key);
+      showMessage('deviceMessage', '', '');
+      goToStep('search');
+      focusStudentSearch_();
+    });
+  }
+
+  function unregisterDevice() {
+    if (!window.confirm('この端末の登録を解除すると、先生がもう一度登録するまで点数入力ができなくなります。解除しますか？')) return;
+    window.DeviceAuth.clear();
+    showDeviceStep_('この端末の登録を解除しました。');
+  }
+
+  // The server refused this device (revoked, reissued, expired). DeviceAuth already forgot the key.
+  function handleDeviceDenied_() {
+    if (state.currentStep === 'private-exams' && privateExamAccess_) return; // the private exam screen does not use the device key
+    showDeviceStep_('この端末の登録が無効になりました。先生に端末登録を依頼してください。', 'error');
+  }
+
   // PERF-3B: ページ読み込み直後に、Spreadsheetへ一切アクセスしない軽量なping action
   // （PublicApi.gsのhandleGetPing_）を1回投げ、ユーザーが生徒検索欄へ入力を始める前に
   // GAS Web Appのcold start分を先取りする。結果は一切使わない(fire-and-forget)。
@@ -1815,8 +1876,13 @@
   warmUpApi_();
   focusStudentSearch_();
   setupScoreFieldEnterNavigation_();
+  // SCORE-API-DEVICE-ACCESS-S1: a refused device request resets the screen to the registration step.
+  window.DeviceAuth.onDenied(handleDeviceDenied_);
   // EXAM-GUIDANCE-PHASE3C-2: if opened from a per-student link (#pe=...), go straight to the private exam screen.
-  startPrivateExamLinkSession_();
+  // Otherwise: a registered device starts at the name search, an unregistered one at the registration step.
+  if (!startPrivateExamLinkSession_()) {
+    goToStep(window.DeviceAuth.isRegistered() ? 'search' : 'device');
+  }
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('hashchange', function () { startPrivateExamLinkSession_(); });
   // Leaving the page (closing the tab, navigating away, reloading): discard the token and the screen contents (also
@@ -1830,6 +1896,9 @@
   }
 
   window.ScoreAppUi = {
+    // SCORE-API-DEVICE-ACCESS-S1: 教室端末の登録
+    registerDevice: registerDevice,
+    unregisterDevice: unregisterDevice,
     onStudentSearchInput: onStudentSearchInput,
     goToConfirm: goToConfirm,
     submitScore: submitScore,

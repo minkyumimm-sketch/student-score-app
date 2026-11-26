@@ -275,9 +275,13 @@ function loadSandbox(fetchHandlers) {
     clearTimeout: timers.clearTimeout
   };
   sandbox.window = sandbox; // window===globalThis(このvmコンテキスト内)という実ブラウザの性質を再現する
+  // SCORE-API-DEVICE-ACCESS-S1: start as a registered classroom tablet (synthetic key in a minimal localStorage).
+  const s1Store = { 'scoreApp.deviceKey.v1': 'dv1_' + 'ef'.repeat(32) };
+  sandbox.localStorage = { getItem: (k) => (Object.prototype.hasOwnProperty.call(s1Store, k) ? s1Store[k] : null), setItem: (k, v) => { s1Store[k] = String(v); }, removeItem: (k) => { delete s1Store[k]; } };
 
   const context = vm.createContext(sandbox);
-  ['config.js', 'api.js', 'app.js'].forEach(function (file) {
+  // SCORE-API-DEVICE-ACCESS-S1: device-auth.js is loaded like index.html does (before api.js).
+  ['config.js', 'device-auth.js', 'api.js', 'app.js'].forEach(function (file) {
     const code = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
     vm.runInContext(code, context, { filename: file });
   });

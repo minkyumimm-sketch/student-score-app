@@ -262,6 +262,7 @@ function tick(n) {
 // ===== sandbox構築（実ファイルをそのままロードする） =====
 
 // B3: storage spies that record any write (app.js must never call them; they also count reads).
+const S1_TEST_DEVICE_KEY = 'dv1_' + 'ef'.repeat(32); // synthetic registered device key (S1)
 function makeStorageSpy(log, name) {
   const data = {};
   return {
@@ -311,10 +312,15 @@ function loadSandbox(fetchHandlers, opts) {
     localStorage: makeStorageSpy(storageLog, 'localStorage'),
     sessionStorage: makeStorageSpy(storageLog, 'sessionStorage')
   };
-  sandbox.window = sandbox; // window===globalThis(このvmコンテキスト内)という実ブラウザの性質を再現する
+  sandbox.window = sandbox;
+  // SCORE-API-DEVICE-ACCESS-S1: start as a registered classroom tablet unless the case says otherwise (seeded directly into
+  // the spy's backing data, so it is not logged as an app.js storage access). opts.unregisteredDevice tests the B3 link on an
+  // unregistered device.
+  if (!o.unregisteredDevice) sandbox.localStorage._data['scoreApp.deviceKey.v1'] = S1_TEST_DEVICE_KEY; // window===globalThis(このvmコンテキスト内)という実ブラウザの性質を再現する
 
   const context = vm.createContext(sandbox);
-  ['config.js', 'api.js', 'app.js'].forEach(function (file) {
+  // SCORE-API-DEVICE-ACCESS-S1: device-auth.js is loaded like index.html does (before api.js).
+  ['config.js', 'device-auth.js', 'api.js', 'app.js'].forEach(function (file) {
     const code = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
     vm.runInContext(code, context, { filename: file });
   });
