@@ -18,6 +18,13 @@
   <input type="password" id="deviceKeyInput" placeholder="端末キー" autocomplete="off" autocapitalize="off" spellcheck="false" />
   <div id="deviceMessage" class="message"></div>
   <button id="deviceRegisterBtn" class="big-button" onclick="ScoreAppUi.registerDevice()">この端末を登録する</button>
+  <div class="hint">自分のスマホで入力する人は、先生から渡された「家庭用リンク」をもう一度開いてください。</div>
+</div>
+
+<!-- SCORE-HOME-ACCESS-S3: opened from a per-student home link (#hs=...). Only this student's own scores, ranks and grades.
+     No name search, no other students. Shown while the link is being checked and when it can't be used. -->
+<div id="step-home" class="step">
+  <div id="homeMessage" class="message"></div>
 </div>
 
 <div id="step-search" class="step">
@@ -43,7 +50,7 @@
   <button id="showGradeInputBtn" class="big-button secondary" onclick="ScoreAppUi.showGradeInput()">内申点（9教科評定）を入力する</button>
   <!-- EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日の入力（中3のみ。app.jsが学年でhiddenを切り替え、server側でも中3を確認する）。 -->
   <button id="showPrivateExamsBtn" class="big-button secondary" hidden onclick="ScoreAppUi.showPrivateExams()">私立受験校・受験日を入力する</button>
-  <button class="big-button secondary" onclick="ScoreAppUi.backToSearch()">生徒選択に戻る</button>
+  <button id="backToSearchBtn" class="big-button secondary" onclick="ScoreAppUi.backToSearch()">生徒選択に戻る</button>
 </div>
 
 <!-- Phase 2D STEP 3: これまでの結果（履歴一覧）。通常点数入力(step-tests〜step-done)・

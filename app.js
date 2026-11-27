@@ -236,8 +236,11 @@
 
   // SCORE-API-DEVICE-ACCESS-S1: on an unregistered device, every screen except the per-student private exam screen (B3
   // link, a separate credential) falls back to the device registration screen.
+  // SCORE-HOME-ACCESS-S3: a page opened from a per-student home link may use the student's own screens (never the search).
   function goToStep(name) {
-    if (name !== 'device' && name !== 'private-exams' && !(window.DeviceAuth && window.DeviceAuth.isRegistered())) name = 'device';
+    var homeMode = isHomeMode_();
+    if (homeMode && name === 'search') name = 'home';
+    if (name !== 'device' && name !== 'private-exams' && name !== 'home' && !(window.DeviceAuth && window.DeviceAuth.isRegistered()) && !homeMode) name = 'device';
     state.currentStep = name;
     document.querySelectorAll('.step').forEach(function (el) { el.classList.remove('active'); });
     document.getElementById('step-' + name).classList.add('active');
@@ -300,6 +303,8 @@
     resetStudentDependentState_();
     document.getElementById('testsStudentLabel').textContent = s.displayName + ' さん';
     document.getElementById('showPrivateExamsBtn').hidden = !isPrivateExamGrade_(s.grade);
+    var backToSearchBtn = document.getElementById('backToSearchBtn');
+    if (backToSearchBtn) backToSearchBtn.hidden = isHomeMode_(); // SCORE-HOME-ACCESS-S3: no name search from a home link
     loadAvailableTests();
     checkAverageInputMember_(); // 通常点数入力(loadAvailableTests)とは独立して並行実行する
   }
@@ -1374,6 +1379,7 @@
     var link = takePrivateExamLinkFromUrl_();
     if (!link.present) return false;
     resetStudentDependentState_(); // also calls clearPrivateExamAccess_
+    clearHomeAccess_(); // SCORE-HOME-ACCESS-S3: the B3 link is a separate credential; do not keep a home link alongside it
     state.selectedStudent = null;
     document.getElementById('privateExamsStudentLabel').textContent = '';
     goToStep('private-exams');
@@ -1824,6 +1830,7 @@
   function backToSearch() {
     resetStudentDependentState_();
     state.selectedStudent = null;
+    if (returnToHomeStudent_()) return; // SCORE-HOME-ACCESS-S3
     goToStep('search');
     focusStudentSearch_(); // UX-INPUT-2: 検索語・候補はこれまでどおり保持したまま、focusだけ当てる。
   }
@@ -1854,8 +1861,99 @@
     // 明示的にクリアする（resetStudentDependentState_で既にstate/DOMともクリア済みだが、
     // Phase 2Aと同様に防御的に行う）。
     document.getElementById('historyList').innerHTML = '';
+    if (returnToHomeStudent_()) return; // SCORE-HOME-ACCESS-S3: a home link goes back to the same student's tests
     goToStep('search');
     focusStudentSearch_(); // UX-INPUT-2: 検索語・候補のclearはこれまでどおり維持したうえでfocusを当てる。
+  }
+
+  // ===== SCORE-HOME-ACCESS-S3: 家庭用リンク（自分のスマホ） =====
+  // index.html#hs=<token>: the teacher's per-student link. The server decides the student from the link (verifyHomeAccess)
+  // and allows only that student's own scores, ranks and grades. There is no name search in this mode.
+  //   - The token is taken from the URL fragment and removed from the address bar at once (even an invalid one).
+  //   - It is kept only in memory (HomeAuth in device-auth.js). Leaving / reloading the page forgets it.
+  //   - It is never sent with the classroom device key, and the classroom device key is never stored by this mode.
+  var HOME_LINK_PATTERN_ = /^#hs=(hs1_[0-9a-f]{64})$/;
+  var HOME_LINK_DENIED_MESSAGE_ = 'このリンクは使えません。先生から渡された最新のリンクで開いてください。';
+  var homeStudent_ = null; // { studentId, displayName, grade } from the server (memory only)
+  var homeVerifySeq_ = 0;
+
+  function isHomeMode_() {
+    return !!(window.HomeAuth && typeof window.HomeAuth.isActive === 'function' && window.HomeAuth.isActive());
+  }
+
+  function clearHomeAccess_() {
+    if (window.HomeAuth) window.HomeAuth.clear();
+    homeStudent_ = null;
+    homeVerifySeq_++;
+  }
+
+  function returnToHomeStudent_() {
+    if (!isHomeMode_() || !homeStudent_) return false;
+    selectStudent(homeStudent_);
+    goToStep('tests');
+    return true;
+  }
+
+  function takeHomeLinkFromUrl_() {
+    var hash = String((window.location && window.location.hash) || '');
+    if (hash.indexOf('#hs=') !== 0) return { present: false, token: null };
+    var m = HOME_LINK_PATTERN_.exec(hash);
+    try {
+      if (window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      } else {
+        window.location.hash = '';
+      }
+    } catch (e) {
+      window.location.hash = '';
+    }
+    return { present: true, token: m ? m[1] : null };
+  }
+
+  function showHomeStep_(type, text) {
+    showMessage('homeMessage', type, text);
+    goToStep('home');
+  }
+
+  // Open the student's own screens from the home link (on page load and when the hash changes in the same tab).
+  // Any previous student's state on this device is discarded first.
+  function startHomeLinkSession_() {
+    var link = takeHomeLinkFromUrl_();
+    if (!link.present) return false;
+    resetStudentDependentState_();
+    clearHomeAccess_();
+    state.selectedStudent = null;
+    document.getElementById('studentSearch').value = '';
+    document.getElementById('studentList').innerHTML = '';
+    if (!link.token || !window.HomeAuth.setToken(link.token)) {
+      showHomeStep_('error', HOME_LINK_DENIED_MESSAGE_);
+      return true;
+    }
+    var seq = homeVerifySeq_;
+    var token = link.token;
+    showHomeStep_('', '確認中…');
+    ScoreApi.read('verifyHomeAccess', {}).then(function (result) {
+      if (seq !== homeVerifySeq_ || window.HomeAuth.getToken() !== token) return; // a newer link / leaving the page won
+      if (!result || result.ok !== true || !result.student || !result.student.studentId) {
+        if (window.HomeAuth.isDenied(result)) return; // handleHomeDenied_ already reset the screen
+        clearHomeAccess_();
+        showHomeStep_('error', ((result && result.error) || '確認できませんでした。') + ' もう一度リンクを開いてください。');
+        return;
+      }
+      homeStudent_ = { studentId: String(result.student.studentId), displayName: String(result.student.displayName || ''), grade: String(result.student.grade || '') };
+      showMessage('homeMessage', '', '');
+      returnToHomeStudent_();
+    });
+    return true;
+  }
+
+  // The server refused the home link (revoked, reissued, expired, ...). HomeAuth already forgot it.
+  function handleHomeDenied_() {
+    resetStudentDependentState_();
+    state.selectedStudent = null;
+    homeStudent_ = null;
+    homeVerifySeq_++;
+    showHomeStep_('error', HOME_LINK_DENIED_MESSAGE_);
   }
 
   // ===== SCORE-API-DEVICE-ACCESS-S1: 教室端末の登録 =====
@@ -1913,6 +2011,7 @@
   // The server refused this device (revoked, reissued, expired). DeviceAuth already forgot the key.
   function handleDeviceDenied_() {
     if (state.currentStep === 'private-exams' && privateExamAccess_) return; // the private exam screen does not use the device key
+    if (isHomeMode_()) return; // SCORE-HOME-ACCESS-S3: a home link does not use the device key
     showDeviceStep_('この端末の登録が無効になりました。先生に端末登録を依頼してください。', 'error');
   }
 
@@ -1982,17 +2081,20 @@
   window.DeviceAuth.onDenied(handleDeviceDenied_);
   // EXAM-GUIDANCE-PHASE3C-2: if opened from a per-student link (#pe=...), go straight to the private exam screen.
   // Otherwise: a registered device starts at the name search, an unregistered one at the registration step.
-  if (!startPrivateExamLinkSession_()) {
+  // SCORE-HOME-ACCESS-S3: a home link (#hs=...) goes straight to that student's own screens.
+  if (window.HomeAuth) window.HomeAuth.onDenied(handleHomeDenied_);
+  if (!startPrivateExamLinkSession_() && !startHomeLinkSession_()) {
     goToStep(window.DeviceAuth.isRegistered() ? 'search' : 'device');
   }
   if (typeof window.addEventListener === 'function') {
-    window.addEventListener('hashchange', function () { startPrivateExamLinkSession_(); });
+    window.addEventListener('hashchange', function () { if (!startPrivateExamLinkSession_()) startHomeLinkSession_(); });
   // Leaving the page (closing the tab, navigating away, reloading): discard the token and the screen contents (also
   // so they don't remain in the back/forward cache). Just moving to the background doesn't fire this (a residual risk
   // when a device is left unattended).
     window.addEventListener('pagehide', function () {
-      if (!privateExamAccess_ && state.currentStep !== 'private-exams') return;
+      if (!privateExamAccess_ && state.currentStep !== 'private-exams' && !isHomeMode_()) return;
       clearPrivateExamAccess_();
+      clearHomeAccess_(); // SCORE-HOME-ACCESS-S3: forget the home link too
       resetAll();
     });
   }

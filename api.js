@@ -245,10 +245,32 @@ window.ScoreApi = (function () {
     return NO_DEVICE_KEY_ACTIONS_.indexOf(action) === -1;
   }
 
+  // SCORE-HOME-ACCESS-S3: while the page was opened from a per-student home link, the student's own score / rank / grade
+  // actions send that link token (homeToken) INSTEAD of a device key. The device key is never sent with it, and the roster
+  // search / device / private exam actions never get the home token (the server would refuse them anyway).
+  var HOME_ACTIONS_ = ['verifyHomeAccess', 'listAvailableTests', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth',
+    'submitStudentScore', 'saveScoreRank', 'getGradeHistory', 'listGradeHistory', 'saveGradeHistory',
+    'isAverageInputMember', 'listAverageInputTests', 'getSchoolGradeAverage', 'saveSchoolGradeAverage'];
+
+  function homeActive_() {
+    return !!(window.HomeAuth && typeof window.HomeAuth.isActive === 'function' && window.HomeAuth.isActive());
+  }
+
+  function usesHomeToken_(action) {
+    return homeActive_() && HOME_ACTIONS_.indexOf(action) !== -1;
+  }
+
   // Builds the POST body. For device-protected actions the stored device key is added (body only, never a URL).
   function buildPostBody_(action, payload) {
     var body = Object.assign({ action: action }, payload || {});
-    if (usesDeviceKey_(action)) {
+    delete body.homeToken;
+    if (usesHomeToken_(action)) {
+      delete body.deviceKey;
+      body.homeToken = window.HomeAuth.getToken();
+    } else if (homeActive_() || action === 'verifyHomeAccess') {
+      // Home mode never sends the classroom device key (and a home-only action never goes out without the link).
+      delete body.deviceKey;
+    } else if (usesDeviceKey_(action)) {
       // verifyDeviceAccess sends the key being registered (not yet stored); every other action sends the stored key.
       if (action !== VERIFY_ACTION_) {
         var key = (window.DeviceAuth && typeof window.DeviceAuth.getKey === 'function') ? window.DeviceAuth.getKey() : null;
@@ -263,6 +285,14 @@ window.ScoreApi = (function () {
   // The server refused the device (missing / revoked / reissued / expired key): let DeviceAuth forget the key and reset
   // the screen. The result is still returned to the caller as-is (no retry).
   function watchDeviceDenied_(action, promise) {
+    // SCORE-HOME-ACCESS-S3: a home-link request that the server refused lets HomeAuth forget the link (never the device key).
+    if (usesHomeToken_(action)) {
+      return promise.then(function (result) {
+        if (window.HomeAuth && window.HomeAuth.isDenied(result)) window.HomeAuth.handleDenied();
+        return result;
+      });
+    }
+    if (homeActive_()) return promise;
     if (!usesDeviceKey_(action) || action === VERIFY_ACTION_) return promise;
     return promise.then(function (result) {
       if (window.DeviceAuth && window.DeviceAuth.isDenied(result)) window.DeviceAuth.handleDenied();

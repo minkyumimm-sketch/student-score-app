@@ -98,3 +98,50 @@ window.DeviceAuth = (function () {
     onDenied: onDenied
   };
 })();
+
+// SCORE-HOME-ACCESS-S3: per-student home link (index.html#hs=<token>) for a student's own phone.
+// - The teacher issues the link per student. It allows ONLY that student's own scores, ranks and grades (the server fixes
+//   the student from the link; the roster search and other students are refused). It is NOT the classroom device key and
+//   is never stored as one.
+// - The token is read from the URL fragment (never sent to a server as part of a URL) and removed from the address bar
+//   at once (app.js). It is kept only in memory here: nothing goes to localStorage, sessionStorage, cookies or the console.
+//   A reload or leaving the page forgets it (opening the link again starts over).
+// - It is sent only in POST bodies (homeToken), never together with a device key.
+window.HomeAuth = (function () {
+  var TOKEN_PATTERN = /^hs1_[0-9a-f]{64}$/;
+  var DENIED_CODE = 'HOME_ACCESS_DENIED';
+  var memoryToken = null;
+  var deniedHandler = null;
+
+  function isValidToken(token) {
+    return typeof token === 'string' && TOKEN_PATTERN.test(token);
+  }
+  function setToken(token) {
+    if (!isValidToken(token)) return false;
+    memoryToken = token;
+    return true;
+  }
+  function getToken() {
+    return memoryToken;
+  }
+  function isActive() {
+    return !!memoryToken;
+  }
+  function clear() {
+    memoryToken = null;
+  }
+  function isDenied(result) {
+    return !!(result && result.ok === false && result.errorCode === DENIED_CODE);
+  }
+  function handleDenied() {
+    clear();
+    if (typeof deniedHandler === 'function') {
+      try { deniedHandler(); } catch (e) { /* never break the API caller */ }
+    }
+  }
+  function onDenied(fn) {
+    deniedHandler = fn;
+  }
+
+  return { isValidToken: isValidToken, setToken: setToken, getToken: getToken, isActive: isActive, clear: clear, isDenied: isDenied, handleDenied: handleDenied, onDenied: onDenied };
+})();
