@@ -145,10 +145,10 @@ const dataCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
 function baseHandlers(extra) {
   return Object.assign({
     ping: () => ({ ok: true }),
-    verifyDeviceAccess: (p) => (p.deviceKey === KEY_A ? { ok: true, device: { label: '教室タブレット1', expiresAt: '2027-11-26T00:00:00.000Z' } } : { ok: false, error: 'denied', errorCode: 'DEVICE_ACCESS_DENIED' }),
-    searchScoreEntryStudents: (p) => (p.deviceKey === KEY_A ? { ok: true, students: [STUDENT] } : { ok: false, error: 'この端末は登録されていないか、登録が無効になっています。先生に端末登録を依頼してください。', errorCode: 'DEVICE_ACCESS_DENIED' }),
-    listAvailableTests: (p) => (p.deviceKey === KEY_A ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
-    isAverageInputMember: (p) => (p.deviceKey === KEY_A ? { ok: true, isMember: false } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    verifyDeviceAccess: (p) => (!('deviceKey' in p) ? { ok: true, device: { label: '教室タブレット1', expiresAt: '2027-11-26T00:00:00.000Z' } } : { ok: false, error: 'denied', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    searchScoreEntryStudents: (p) => (!('deviceKey' in p) ? { ok: true, students: [STUDENT] } : { ok: false, error: 'この端末は登録されていないか、登録が無効になっています。先生に端末登録を依頼してください。', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    listAvailableTests: (p) => (!('deviceKey' in p) ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    isAverageInputMember: (p) => (!('deviceKey' in p) ? { ok: true, isMember: false } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
     listStudentPrivateExams: (p) => (p.accessToken === PE_TOKEN ? { ok: true, displayName: '合成生徒', examYear: 2027, today: '2026-11-26', maxPrivateExams: 10, privateExams: [] } : { ok: false, error: 'pe denied', errorCode: 'PRIVATE_EXAM_ACCESS_DENIED' })
   }, extra || {});
 }
@@ -167,8 +167,8 @@ function homeHandlers(extra) {
     verifyHomeAccess: (p) => (p.homeToken === HS && !('deviceKey' in p) ? { ok: true, student: { studentId: 'S0001', displayName: '合成生徒', grade: '中2' }, expiresAt: '2027-11-27T00:00:00.000Z' }
       : { ok: false, error: 'このリンクは使えません。先生から渡された最新のリンクで開いてください。', errorCode: 'HOME_ACCESS_DENIED' }),
     listAvailableTests: (p) => (p.homeToken === HS ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] }
-      : (p.deviceKey === KEY_A ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] } : { ok: false, error: 'x', errorCode: p.homeToken ? 'HOME_ACCESS_DENIED' : 'DEVICE_ACCESS_DENIED' })),
-    isAverageInputMember: (p) => (p.homeToken === HS || p.deviceKey === KEY_A ? { ok: true, isMember: false } : { ok: false, error: 'x', errorCode: p.homeToken ? 'HOME_ACCESS_DENIED' : 'DEVICE_ACCESS_DENIED' }),
+      : (!('deviceKey' in p) ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] } : { ok: false, error: 'x', errorCode: p.homeToken ? 'HOME_ACCESS_DENIED' : 'DEVICE_ACCESS_DENIED' })),
+    isAverageInputMember: (p) => (p.homeToken === HS || !('deviceKey' in p) ? { ok: true, isMember: false } : { ok: false, error: 'x', errorCode: p.homeToken ? 'HOME_ACCESS_DENIED' : 'DEVICE_ACCESS_DENIED' }),
     submitStudentScore: (p) => ({ ok: true, score: {}, feedback: [] })
   }, extra || {}));
 }
@@ -211,7 +211,8 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
     await tick(10);
     const prot = sb.fetchState.calls.filter((c) => c.action !== 'ping');
     check_(activeStep(sb) === 'tests' && prot.length > 0 && prot.every((c) => !('deviceKey' in c.payload)), 'U2-1 登録済み端末で家庭用リンクを開いても端末キーは一緒に送らない');
-    check_(sb.store[STORAGE_KEY] === KEY_A, 'U2-2 端末の登録（端末キー）は消さない・変えない');
+    // SCORE-OPEN-NAME-SELECT (2026-11-28): the classroom device key was retired (spec change). A key stored by the old app is removed.
+    check_(!(STORAGE_KEY in sb.store) && sb.fetchState.calls.every((c) => !('deviceKey' in c.payload)), 'U2-2 旧アプリが保存した端末キーは削除し、送らない');
   }
   // ---- U3: malformed link
   {
@@ -227,7 +228,8 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
     check_(activeStep(sb) === 'home' && /使えません/.test(sb.document.getElementById('homeMessage').textContent) && !sb.context.HomeAuth.isActive(), 'U4-1 サーバーが拒否したリンクは忘れ、「使えません」と表示');
     sb.context.ScoreAppUi.resetAll();
     await tick(10);
-    check_(activeStep(sb) === 'device' && homeCalls(sb).every((c) => c.action === 'verifyHomeAccess'), 'U4-2 拒否後は未登録端末と同じ（名前検索に進まない）');
+    // SCORE-OPEN-NAME-SELECT (2026-11-28): the classroom device key was retired (spec change). A refused link ends on its own screen.
+    check_(activeStep(sb) === 'home' && homeCalls(sb).every((c) => c.action === 'verifyHomeAccess'), 'U4-2 拒否後もその画面で案内して終了（名前検索へ自動で切り替えない）');
   }
   // ---- U5: link revoked during the session
   {
@@ -263,10 +265,11 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
   {
     const sb = loadSandbox(homeHandlers(), { stored: KEY_A });
     await tick(10);
-    check_(activeStep(sb) === 'search' && !sb.context.HomeAuth.isActive(), 'U7-1 （回帰）リンクなしの登録済み教室端末は従来どおり名前検索から');
+    check_(activeStep(sb) === 'search' && !sb.context.HomeAuth.isActive(), 'U7-1 リンクなしの通常URLは名前検索から（旧キー保存済みのブラウザでも）');
     await search(sb, '合成');
     const sc = sb.fetchState.calls.filter((c) => c.action === 'searchScoreEntryStudents');
-    check_(sc.length === 1 && sc[0].payload.deviceKey === KEY_A && !('homeToken' in sc[0].payload), 'U7-2 （回帰）教室端末の通信は端末キーだけ（homeTokenなし）');
+    // SCORE-OPEN-NAME-SELECT (2026-11-28): the classroom device key was retired (spec change). The normal URL sends no credential.
+    check_(sc.length === 1 && !('deviceKey' in sc[0].payload) && !('homeToken' in sc[0].payload) && !(STORAGE_KEY in sb.store), 'U7-2 通常URLの通信は端末キーもhomeTokenも送らない（旧キーは削除）');
     sb.document.getElementById('studentList').children[0].click();
     await tick(10);
     check_(activeStep(sb) === 'tests' && sb.document.getElementById('backToSearchBtn').hidden === false, 'U7-3 （回帰）教室端末では生徒を選ぶとテスト一覧へ進み、「生徒選択に戻る」を隠さない');

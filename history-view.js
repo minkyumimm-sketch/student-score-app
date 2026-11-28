@@ -115,6 +115,20 @@
     return rows;
   }
 
+  // SCORE-SCHOOL-AVERAGE-VIEW: 登録済みの学年平均点（listStudentSchoolAverages）から「自分・学年平均点・差」を作る。
+  // entryは本人のgetScoreHistoryの1件（点数未入力ならnull）。差は両方そろう教科だけ。
+  function registeredAverageRows(entry, average) {
+    var avg = average || {};
+    function row(label, score, a) {
+      var sc = isNumber(score) ? score : null;
+      var av = isNumber(a) ? a : null;
+      return { label: label, score: sc, average: av, diff: (sc !== null && av !== null) ? sc - av : null };
+    }
+    var rows = TEST_SUBJECTS.map(function (s) { return row(s.label, entry ? entry[s.key] : null, avg[s.key]); });
+    rows.push(row('5教科合計', entry ? entry.five_subject_total : null, avg.five_subject_total));
+    return rows;
+  }
+
   function hasAnyAverage(rows) {
     return (rows || []).some(function (r) { return r.average !== null; });
   }
@@ -179,7 +193,58 @@
     return card;
   }
 
+  // EXAM-GUIDANCE-STUDENT-VIEW: 中3本人の志望校（getStudentTargetSchoolsViewのview）。値はすべてサーバーの計算結果。
+  function summaryRow(doc, label, value) {
+    var r = el(doc, 'div', 'summary-row');
+    r.appendChild(el(doc, 'span', '', label));
+    r.appendChild(el(doc, 'span', '', value));
+    return r;
+  }
+
+  function buildTargetSchoolsView(doc, view) {
+    var v = view || {};
+    var box = el(doc, 'div', 'target-view');
+    box.appendChild(el(doc, 'div', 'view-card-title', (v.examYear ? v.examYear + '年 ' : '') + '都立入試'));
+
+    var gradeCard = el(doc, 'div', 'view-card');
+    gradeCard.appendChild(el(doc, 'div', 'view-card-title', '内申点（正式な評定）'));
+    if (!v.grade) {
+      gradeCard.appendChild(el(doc, 'div', 'hint', '中3の正式な評定（前期または後期）がまだ登録されていません。'));
+    } else {
+      gradeCard.appendChild(el(doc, 'div', 'hint', '使用した評定：' + v.grade.label));
+      gradeCard.appendChild(summaryRow(doc, '素内申（45点満点）', isNumber(v.grade.sonNaishin) ? v.grade.sonNaishin + '点' : EMPTY));
+      gradeCard.appendChild(summaryRow(doc, '換算内申（65点満点）', isNumber(v.grade.kansanNaishin) ? v.grade.kansanNaishin + '点' : EMPTY));
+      gradeCard.appendChild(summaryRow(doc, '調査書点（300点満点換算）', isNumber(v.grade.referenceScore300) ? v.grade.referenceScore300 + '点' : EMPTY));
+      if (v.grade.isComplete !== true) gradeCard.appendChild(el(doc, 'div', 'hint', '9教科がそろっていないため、内申点を算出できません。'));
+    }
+    box.appendChild(gradeCard);
+
+    var schools = Array.isArray(v.targetSchools) ? v.targetSchools : [];
+    if (!schools.length) {
+      box.appendChild(el(doc, 'div', 'message', '志望校はまだ登録されていません。'));
+    }
+    schools.forEach(function (t) {
+      var card = el(doc, 'div', 'view-card');
+      card.appendChild(el(doc, 'div', 'view-card-title', '第' + t.priority + '志望　' + (t.displayName || '')));
+      var req = t.requirement || {};
+      if (req.status === 'NOT_COMPUTABLE') {
+        card.appendChild(summaryRow(doc, '必要当日点', '算出できません'));
+        (req.reasons || []).forEach(function (r) { card.appendChild(el(doc, 'div', 'hint', '・' + r)); });
+      } else {
+        if (req.status === 'OK') card.appendChild(summaryRow(doc, '必要当日点', req.requiredRawScore + '点（' + req.rawScoreMax + '点満点）'));
+        card.appendChild(el(doc, 'div', 'hint', req.message || ''));
+      }
+      box.appendChild(card);
+    });
+    if (v.esatjUsed === 'estimated') box.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは見込みの値で計算しています。'));
+    if (v.esatjUsed === 'actual') box.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは結果の値で計算しています。'));
+    box.appendChild(el(doc, 'div', 'hint', '必要当日点は' + (v.targetLabel || '合格目安') + 'から計算した参考値です。'));
+    return box;
+  }
+
   window.ScoreHistoryView = {
+    registeredAverageRows: registeredAverageRows,
+    buildTargetSchoolsView: buildTargetSchoolsView,
     EMPTY: EMPTY,
     TEST_SUBJECTS: TEST_SUBJECTS,
     GRADE_SUBJECTS: GRADE_SUBJECTS,

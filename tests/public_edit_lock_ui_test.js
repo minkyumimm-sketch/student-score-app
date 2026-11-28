@@ -145,10 +145,10 @@ const dataCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
 function baseHandlers(extra) {
   return Object.assign({
     ping: () => ({ ok: true }),
-    verifyDeviceAccess: (p) => (p.deviceKey === KEY_A ? { ok: true, device: { label: '教室タブレット1', expiresAt: '2027-11-26T00:00:00.000Z' } } : { ok: false, error: 'denied', errorCode: 'DEVICE_ACCESS_DENIED' }),
-    searchScoreEntryStudents: (p) => (p.deviceKey === KEY_A ? { ok: true, students: [STUDENT] } : { ok: false, error: 'この端末は登録されていないか、登録が無効になっています。先生に端末登録を依頼してください。', errorCode: 'DEVICE_ACCESS_DENIED' }),
-    listAvailableTests: (p) => (p.deviceKey === KEY_A ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
-    isAverageInputMember: (p) => (p.deviceKey === KEY_A ? { ok: true, isMember: false } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    verifyDeviceAccess: (p) => (!('deviceKey' in p) ? { ok: true, device: { label: '教室タブレット1', expiresAt: '2027-11-26T00:00:00.000Z' } } : { ok: false, error: 'denied', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    searchScoreEntryStudents: (p) => (!('deviceKey' in p) ? { ok: true, students: [STUDENT] } : { ok: false, error: 'この端末は登録されていないか、登録が無効になっています。先生に端末登録を依頼してください。', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    listAvailableTests: (p) => (!('deviceKey' in p) ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    isAverageInputMember: (p) => (!('deviceKey' in p) ? { ok: true, isMember: false } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
     listStudentPrivateExams: (p) => (p.accessToken === PE_TOKEN ? { ok: true, displayName: '合成生徒', examYear: 2027, today: '2026-11-26', maxPrivateExams: 10, privateExams: [] } : { ok: false, error: 'pe denied', errorCode: 'PRIVATE_EXAM_ACCESS_DENIED' })
   }, extra || {});
 }

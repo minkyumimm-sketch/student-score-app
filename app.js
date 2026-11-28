@@ -117,6 +117,8 @@
   }
 
   var searchTimer = null;
+  // SCORE-OPEN-NAME-SELECT: true once this page was opened from a link (#hs= or #pe=). See goToStep.
+  var linkPageMode_ = false;
   // SCORE-HISTORY-VIEW-1: 内申点・学年平均点タブの読み込み番号。生徒切替・タブ切替・画面離脱のたびに増やし、
   // 遅れて返った古い応答（前の生徒・前のタブ）を画面へ反映しない。
   var historyViewSeq_ = 0;
@@ -194,6 +196,7 @@
     clearHistoryDetailDisplay_();
     // SCORE-HISTORY-VIEW-1: 前の生徒の内申点・学年平均点の表示も残さない（読み込み中の応答も無効にする）。
     resetHistoryViews_();
+    resetTargetSchoolsView_(); // EXAM-GUIDANCE-STUDENT-VIEW
     // STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 生徒を選び直したとき（共用タブレット）に、
     // 前の生徒の評定入力・取得済みrecordを一瞬たりとも引き継がない。
     resetGradeInputForNewStudent_();
@@ -276,13 +279,19 @@
     });
   }
 
-  // SCORE-API-DEVICE-ACCESS-S1: on an unregistered device, every screen except the per-student private exam screen (B3
-  // link, a separate credential) falls back to the device registration screen.
+  // SCORE-OPEN-NAME-SELECT (2026-11-28): the normal URL needs no registration (the S1 device step was removed).
   // SCORE-HOME-ACCESS-S3: a page opened from a per-student home link may use the student's own screens (never the search).
+  // A page opened from a link (#hs= / #pe=) never falls back to the name search of the normal URL: once the link is invalid,
+  // revoked or finished, the page shows the end screen (step-home) until the student opens a link or the normal URL again.
+  var LINK_ENDED_MESSAGE_ = '終了しました。このページを閉じてください。';
   function goToStep(name) {
     var homeMode = isHomeMode_();
     if (homeMode && name === 'search') name = 'home';
-    if (name !== 'device' && name !== 'private-exams' && name !== 'home' && !(window.DeviceAuth && window.DeviceAuth.isRegistered()) && !homeMode) name = 'device';
+    if (linkPageMode_ && !homeMode && name !== 'private-exams' && name !== 'home') {
+      name = 'home';
+      var msg = document.getElementById('homeMessage');
+      if (msg && !msg.textContent) showMessage('homeMessage', '', LINK_ENDED_MESSAGE_);
+    }
     state.currentStep = name;
     document.querySelectorAll('.step').forEach(function (el) { el.classList.remove('active'); });
     document.getElementById('step-' + name).classList.add('active');
@@ -345,6 +354,9 @@
     resetStudentDependentState_();
     document.getElementById('testsStudentLabel').textContent = s.displayName + ' さん';
     document.getElementById('showPrivateExamsBtn').hidden = !isPrivateExamGrade_(s.grade);
+    // EXAM-GUIDANCE-STUDENT-VIEW: 志望校は家庭用リンクの中3本人だけ（名前選択では出さない。サーバーもリンクを必須にしている）。
+    var targetBtn = document.getElementById('showTargetSchoolsBtn');
+    if (targetBtn) targetBtn.hidden = !(isHomeMode_() && s.grade === '中3');
     var backToSearchBtn = document.getElementById('backToSearchBtn');
     if (backToSearchBtn) backToSearchBtn.hidden = isHomeMode_(); // SCORE-HOME-ACCESS-S3: no name search from a home link
     loadAvailableTests();
@@ -932,61 +944,74 @@
     });
   }
 
-  // 学年平均点。テスト結果（state.scoreHistory、この画面を開いたときに取得済み）からテストを選ぶと、そのテストの
-  // 学年平均点を表示する（1テストずつ取得する。全テスト分を一度に取りに行かない）。
+  // 学年平均点（SCORE-SCHOOL-AVERAGE-VIEW）。本人の点数が未登録のテストも含め、登録済みの学年平均点をサーバー
+  // （listStudentSchoolAverages）から読む。どの学校・学年の平均かはサーバーが決める（点数のあるテストは受験時点、
+  // 点数のない今年度のテストは現在の所属。過去の所属が分からないものは出さない・「対象を確認できません」）。
+  // 本人の点数がある場合だけ差を出す（無ければ「—」）。
+  var schoolAverageItems_ = [];
+
   function renderAverageHistoryList_() {
     var list = document.getElementById('averageHistoryList');
     var detail = document.getElementById('averageHistoryDetail');
-    if (!list) return;
+    if (!list || !state.selectedStudent) return;
     list.innerHTML = '';
     if (detail) detail.innerHTML = '';
-    showMessage('averageHistoryMessage', '', '');
-    if (!state.scoreHistory.length) {
-      showMessage('averageHistoryMessage', '', 'まだ登録された結果はありません。');
-      return;
-    }
-    state.scoreHistory.forEach(function (entry) {
-      var item = document.createElement('div');
-      item.className = 'tap-item';
-      item.textContent = entry.test_name;
-      item.onclick = function () { selectAverageHistoryEntry_(entry); };
-      list.appendChild(item);
+    schoolAverageItems_ = [];
+    var seq = historyViewSeq_;
+    var studentId = state.selectedStudent.studentId;
+    showMessage('averageHistoryMessage', 'info', '読み込み中…');
+    ScoreApi.read('listStudentSchoolAverages', { studentId: studentId }).then(function (result) {
+      if (!isHistoryViewCurrent_(seq, studentId, 'averages')) return;
+      if (!result || !result.ok || !Array.isArray(result.tests)) {
+        showMessage('averageHistoryMessage', '', ((result && result.error) || '読み込めませんでした。') + '\nもう一度「学年平均点」を押してください。直らない場合は先生に伝えてください。');
+        return;
+      }
+      schoolAverageItems_ = result.tests;
+      var note = result.currentContextResolved === false
+        ? '現在の学校・学年を確認できないため、まだ点数を入力していないテストの平均は表示できません。先生に伝えてください。' : '';
+      if (!result.tests.length) {
+        showMessage('averageHistoryMessage', '', note || 'まだ登録された学年平均点はありません。');
+        return;
+      }
+      showMessage('averageHistoryMessage', note ? 'info' : '', note);
+      result.tests.forEach(function (item) {
+        var row = document.createElement('div');
+        row.className = 'tap-item';
+        var suffix = item.status === 'OK' ? '' : (item.status === 'UNRESOLVED' ? '（対象を確認できません）' : '（未登録）');
+        row.textContent = item.test_name + suffix + (item.has_own_score ? '' : '・点数未入力');
+        row.onclick = function () { selectAverageHistoryEntry_(item); };
+        list.appendChild(row);
+      });
     });
   }
 
-  function selectAverageHistoryEntry_(entry) {
+  function selectAverageHistoryEntry_(item) {
     var detail = document.getElementById('averageHistoryDetail');
     var HV = window.ScoreHistoryView;
     if (!detail || !state.selectedStudent) return;
     detail.innerHTML = '';
     if (!HV) { showMessage('averageHistoryMessage', '', '学年平均点を表示できませんでした。ページを開き直してください。'); return; }
-    historyViewSeq_ += 1; // 直前に選んだテストの応答は捨てる（二重タップ・別テストへの切替）
-    var seq = historyViewSeq_;
-    var studentId = state.selectedStudent.studentId;
-    var testId = entry.test_id;
-    showMessage('averageHistoryMessage', 'info', entry.test_name + 'を読み込み中…');
-    ScoreApi.read('getRelativeGrowth', { studentId: studentId, testId: testId }).then(function (result) {
-      if (!isHistoryViewCurrent_(seq, studentId, 'averages')) return;
-      if (!result || !result.ok) {
-        showMessage('averageHistoryMessage', '', ((result && result.error) || '読み込めませんでした。') + '\nもう一度テストを選んでください。');
-        return;
-      }
-      var rows = HV.averageComparisonRows(entry, result.relativeGrowth);
-      var title = document.createElement('div');
-      title.className = 'view-card-title';
-      title.textContent = entry.test_name;
-      detail.appendChild(title);
-      if (!HV.hasAnyAverage(rows)) {
-        showMessage('averageHistoryMessage', '', entry.test_name + 'の学年平均点は未登録です。');
-        return;
-      }
-      showMessage('averageHistoryMessage', '', '');
-      detail.appendChild(HV.buildAverageComparison(document, rows));
-      var note = document.createElement('div');
-      note.className = 'hint';
-      note.textContent = '学年平均点は、そのテストを受けたときの学校・学年の平均です。平均が未登録の教科は「—」です。';
-      detail.appendChild(note);
-    });
+    var title = document.createElement('div');
+    title.className = 'view-card-title';
+    title.textContent = item.test_name;
+    detail.appendChild(title);
+    if (item.status === 'UNRESOLVED') {
+      showMessage('averageHistoryMessage', '', item.test_name + 'は、対象の学校・学年を確認できません。');
+      return;
+    }
+    if (item.status !== 'OK' || !item.average) {
+      showMessage('averageHistoryMessage', '', item.test_name + 'の学年平均点は未登録です。');
+      return;
+    }
+    var own = state.scoreHistory.filter(function (e) { return e.test_id === item.test_id; })[0] || null;
+    showMessage('averageHistoryMessage', '', '');
+    detail.appendChild(HV.buildAverageComparison(document, HV.registeredAverageRows(own, item.average)));
+    var note = document.createElement('div');
+    note.className = 'hint';
+    note.textContent = own
+      ? '学年平均点は、そのテストを受けたときの学校・学年の平均です。平均が未登録の教科は「—」です。'
+      : 'まだ点数を入力していないため、自分の点数と差は「—」です。';
+    detail.appendChild(note);
   }
 
   // STEP B: 学年順位の後追い入力・訂正の保存。点数5科目は一切再送信しない
@@ -1584,6 +1609,8 @@
   function startPrivateExamLinkSession_() {
     var link = takePrivateExamLinkFromUrl_();
     if (!link.present) return false;
+    linkPageMode_ = true; // SCORE-OPEN-NAME-SELECT: this page never falls back to the name search
+    showMessage('homeMessage', '', '');
     resetStudentDependentState_(); // also calls clearPrivateExamAccess_
     clearHomeAccess_(); // SCORE-HOME-ACCESS-S3: the B3 link is a separate credential; do not keep a home link alongside it
     state.selectedStudent = null;
@@ -2031,6 +2058,55 @@
     goToStep('tests');
   }
 
+  // ===== EXAM-GUIDANCE-STUDENT-VIEW: 中3本人の志望校（家庭用リンクのみ・読み取り専用） =====
+  // サーバー（getStudentTargetSchoolsView、auth 'home'）がリンクから生徒を決め、在籍・中3・対象年度を確認する。
+  // 正式な評定（前期・後期）だけで計算した内申・必要当日点を表示する。生徒による志望校の登録・編集はしない。
+  var targetSchoolsSeq_ = 0;
+
+  function resetTargetSchoolsView_() {
+    targetSchoolsSeq_ += 1;
+    var view = document.getElementById('targetSchoolsView');
+    if (view) view.innerHTML = '';
+    if (document.getElementById('targetSchoolsMessage')) showMessage('targetSchoolsMessage', '', '');
+    var label = document.getElementById('targetSchoolsStudentLabel');
+    if (label) label.textContent = '';
+    var btn = document.getElementById('showTargetSchoolsBtn');
+    if (btn) btn.hidden = true;
+  }
+
+  function showTargetSchools() {
+    if (!isHomeMode_() || !state.selectedStudent || state.selectedStudent.grade !== '中3') return;
+    var HV = window.ScoreHistoryView;
+    var studentId = state.selectedStudent.studentId;
+    targetSchoolsSeq_ += 1;
+    var seq = targetSchoolsSeq_;
+    var view = document.getElementById('targetSchoolsView');
+    view.innerHTML = '';
+    document.getElementById('targetSchoolsStudentLabel').textContent = state.selectedStudent.displayName + ' さん';
+    showMessage('targetSchoolsMessage', 'info', '読み込み中…');
+    goToStep('target-schools');
+    ScoreApi.read('getStudentTargetSchoolsView', { studentId: studentId }).then(function (result) {
+      if (seq !== targetSchoolsSeq_ || !state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
+      if (!result || !result.ok || !result.view) {
+        if (window.HomeAuth && window.HomeAuth.isDenied(result)) return; // handleHomeDenied_ already ended the page
+        showMessage('targetSchoolsMessage', '', ((result && result.error) || '読み込めませんでした。') + '\nもう一度「志望校を見る」を押してください。');
+        return;
+      }
+      if (!HV) { showMessage('targetSchoolsMessage', '', '表示できませんでした。ページを開き直してください。'); return; }
+      showMessage('targetSchoolsMessage', '', '');
+      view.appendChild(HV.buildTargetSchoolsView(document, result.view));
+    });
+  }
+
+  function backToTestsFromTargetSchools() {
+    var student = state.selectedStudent;
+    resetTargetSchoolsView_();
+    var btn = document.getElementById('showTargetSchoolsBtn');
+    if (btn && student) btn.hidden = !(isHomeMode_() && student.grade === '中3');
+    renderTestList();
+    goToStep('tests');
+  }
+
   // ===== 戻る操作 =====
 
   function backToSearch() {
@@ -2126,6 +2202,7 @@
   function startHomeLinkSession_() {
     var link = takeHomeLinkFromUrl_();
     if (!link.present) return false;
+    linkPageMode_ = true; // SCORE-OPEN-NAME-SELECT: an invalid / revoked link ends here (no switch to the name search)
     resetStudentDependentState_();
     clearHomeAccess_();
     state.selectedStudent = null;
@@ -2160,65 +2237,6 @@
     homeStudent_ = null;
     homeVerifySeq_++;
     showHomeStep_('error', HOME_LINK_DENIED_MESSAGE_);
-  }
-
-  // ===== SCORE-API-DEVICE-ACCESS-S1: 教室端末の登録 =====
-  // A teacher types the device key once on the tablet. The server checks it (verifyDeviceAccess) before it is stored.
-  // No automatic retry. The input is cleared right after the check, whatever the result.
-  var deviceRegisterBusy_ = false;
-
-  function showDeviceStep_(text, type) {
-    resetStudentDependentState_();
-    clearPrivateExamAccess_();
-    state.selectedStudent = null;
-    document.getElementById('studentSearch').value = '';
-    document.getElementById('studentList').innerHTML = '';
-    document.getElementById('deviceKeyInput').value = '';
-    showMessage('deviceMessage', type || '', text || '');
-    goToStep('device');
-  }
-
-  function registerDevice() {
-    if (deviceRegisterBusy_) return;
-    var input = document.getElementById('deviceKeyInput');
-    var key = window.DeviceAuth.normalizeInput(input.value);
-    if (!key) {
-      input.value = '';
-      showMessage('deviceMessage', 'error', '端末キーの形式が正しくありません。先生用の画面に表示されたキーをそのまま入力してください。');
-      return;
-    }
-    deviceRegisterBusy_ = true;
-    var btn = document.getElementById('deviceRegisterBtn');
-    btn.disabled = true;
-    showMessage('deviceMessage', '', '確認中…');
-    ScoreApi.post('verifyDeviceAccess', { deviceKey: key }).then(function (result) {
-      deviceRegisterBusy_ = false;
-      btn.disabled = false;
-      input.value = '';
-      if (!result || result.ok !== true) {
-        showMessage('deviceMessage', 'error', (result && result.errorCode === 'DEVICE_ACCESS_DENIED')
-          ? 'この端末キーは使えません。先生用の画面で発行された最新のキーを入力してください。'
-          : ((result && result.error) || '確認できませんでした。もう一度お試しください。'));
-        return;
-      }
-      window.DeviceAuth.setKey(key);
-      showMessage('deviceMessage', '', '');
-      goToStep('search');
-      focusStudentSearch_();
-    });
-  }
-
-  function unregisterDevice() {
-    if (!window.confirm('この端末の登録を解除すると、先生がもう一度登録するまで点数入力ができなくなります。解除しますか？')) return;
-    window.DeviceAuth.clear();
-    showDeviceStep_('この端末の登録を解除しました。');
-  }
-
-  // The server refused this device (revoked, reissued, expired). DeviceAuth already forgot the key.
-  function handleDeviceDenied_() {
-    if (state.currentStep === 'private-exams' && privateExamAccess_) return; // the private exam screen does not use the device key
-    if (isHomeMode_()) return; // SCORE-HOME-ACCESS-S3: a home link does not use the device key
-    showDeviceStep_('この端末の登録が無効になりました。先生に端末登録を依頼してください。', 'error');
   }
 
   // PERF-3B: ページ読み込み直後に、Spreadsheetへ一切アクセスしない軽量なping action
@@ -2283,22 +2301,22 @@
   warmUpApi_();
   focusStudentSearch_();
   setupScoreFieldEnterNavigation_();
-  // SCORE-API-DEVICE-ACCESS-S1: a refused device request resets the screen to the registration step.
-  window.DeviceAuth.onDenied(handleDeviceDenied_);
   // EXAM-GUIDANCE-PHASE3C-2: if opened from a per-student link (#pe=...), go straight to the private exam screen.
   // Otherwise: a registered device starts at the name search, an unregistered one at the registration step.
   // SCORE-HOME-ACCESS-S3: a home link (#hs=...) goes straight to that student's own screens.
   if (window.HomeAuth) window.HomeAuth.onDenied(handleHomeDenied_);
+  // SCORE-OPEN-NAME-SELECT: without a link, the normal URL starts at the name search (no device registration).
   if (!startPrivateExamLinkSession_() && !startHomeLinkSession_()) {
-    goToStep(window.DeviceAuth.isRegistered() ? 'search' : 'device');
+    goToStep('search');
   }
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('hashchange', function () { if (!startPrivateExamLinkSession_()) startHomeLinkSession_(); });
   // Leaving the page (closing the tab, navigating away, reloading): discard the token and the screen contents (also
   // so they don't remain in the back/forward cache). Just moving to the background doesn't fire this (a residual risk
   // when a device is left unattended).
+    // SCORE-OPEN-NAME-SELECT: on the normal URL too (any student can be opened by name, so a page restored from the
+    // back/forward cache must not show the previous student).
     window.addEventListener('pagehide', function () {
-      if (!privateExamAccess_ && state.currentStep !== 'private-exams' && !isHomeMode_()) return;
       clearPrivateExamAccess_();
       clearHomeAccess_(); // SCORE-HOME-ACCESS-S3: forget the home link too
       resetAll();
@@ -2306,10 +2324,7 @@
   }
 
   window.ScoreAppUi = {
-    // SCORE-API-DEVICE-ACCESS-S1: 教室端末の登録
-    registerDevice: registerDevice,
     completePrivateExams: completePrivateExams, // SCORE-EDIT-LOCK-S2
-    unregisterDevice: unregisterDevice,
     onStudentSearchInput: onStudentSearchInput,
     goToConfirm: goToConfirm,
     submitScore: submitScore,
@@ -2328,6 +2343,8 @@
     showScoreHistory: showScoreHistory,
     backToTestsFromHistory: backToTestsFromHistory,
     showHistoryTab: showHistoryTab, // SCORE-HISTORY-VIEW-1
+    showTargetSchools: showTargetSchools, // EXAM-GUIDANCE-STUDENT-VIEW
+    backToTestsFromTargetSchools: backToTestsFromTargetSchools,
     backToStudentMenu: backToStudentMenu, // SCORE-HISTORY-VIEW-1: 保存後に同じ生徒のメニューへ
     backToScoreHistory: backToScoreHistory,
     // STEP B: 学年順位の後追い入力

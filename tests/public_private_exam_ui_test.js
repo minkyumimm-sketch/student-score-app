@@ -675,8 +675,10 @@ async function runPrivateExamTests() {
     sb.context.ScoreAppUi.reloadPrivateExams();
     await tick(2);
     sb.context.ScoreAppUi.backToTestsFromPrivateExams();
-    check_(active(sb, 'search') && cards(sb).length === 0 && el(sb, 'privateExamsMessage').textContent === '' && el(sb, 'showPrivateExamsBtn').hidden === true,
-      'PE-21 リンクで開いた画面の「戻る」は最初の画面へ戻り、前生徒の学校・日付・IDを画面から消す');
+    // SCORE-OPEN-NAME-SELECT (2026-11-28): a page opened from a link ends on its own screen (step-home「終了しました」) and never
+    // falls back to the name search of the normal URL (spec change; previously it went back to the first screen).
+    check_(active(sb, 'home') && !active(sb, 'search') && /終了しました/.test(el(sb, 'homeMessage').textContent) && cards(sb).length === 0 && el(sb, 'privateExamsMessage').textContent === '' && el(sb, 'showPrivateExamsBtn').hidden === true,
+      'PE-21 リンクで開いた画面の「戻る」は終了画面（名前検索へは切り替えない）・前生徒の学校・日付・IDを画面から消す');
     sb.context.ScoreAppUi.reloadPrivateExams();
     await tick(4);
     check_(sb.fetchState.calls.filter((c) => c.action === 'listStudentPrivateExams').length === 1, 'PE-21c 「戻る」でトークンを破棄（その後の再取得は通信しない）');
@@ -686,7 +688,9 @@ async function runPrivateExamTests() {
     await tick(12);
     check_(cards(sb).length === 1 && card(sb, 0).school.value === '' && el(sb, 'privateExamsStudentLabel').textContent === '合成中3二 さん', 'PE-20 遅れて届いた前生徒の一覧結果を新しい生徒の画面へ反映しない');
     sb.context.ScoreAppUi.resetAll();
-    check_(cards(sb).length === 0 && el(sb, 'showPrivateExamsBtn').hidden === true && active(sb, 'search'), 'PE-21b resetAllでも私立受験校の表示を消す');
+    // SCORE-OPEN-NAME-SELECT (2026-11-28): a page opened from a link ends on its own screen (step-home「終了しました」) and never
+    // falls back to the name search of the normal URL (spec change; previously it went back to the first screen).
+    check_(cards(sb).length === 0 && el(sb, 'showPrivateExamsBtn').hidden === true && active(sb, 'home') && !active(sb, 'search'), 'PE-21b resetAllでも私立受験校の表示を消す（リンクのページは終了画面のまま）');
     const listCallsBefore = calls(sb, 'listStudentPrivateExams').length;
     sb.context.ScoreAppUi.reloadPrivateExams();
     await tick(4);
@@ -733,7 +737,9 @@ async function runPrivateExamTests() {
     const sb = loadSandbox(peHandlers(be));
     await openPrivateExams(sb, G3);
     sb.fire('pagehide');
-    check_(cards(sb).length === 0 && active(sb, 'search') && el(sb, 'privateExamsStudentLabel').textContent === '', 'PE-L6 pagehideで画面の私立受験校情報を消す');
+    // SCORE-OPEN-NAME-SELECT (2026-11-28): a page opened from a link ends on its own screen (step-home「終了しました」) and never
+    // falls back to the name search of the normal URL (spec change; previously it went back to the first screen).
+    check_(cards(sb).length === 0 && active(sb, 'home') && !active(sb, 'search') && el(sb, 'privateExamsStudentLabel').textContent === '', 'PE-L6 pagehideで画面の私立受験校情報を消す（終了画面・名前検索へは切り替えない）');
     sb.context.ScoreAppUi.reloadPrivateExams();
     await tick(4);
     check_(calls(sb, 'listStudentPrivateExams').length === 1, 'PE-L6b pagehideでトークンを破棄（復帰後に再取得しても通信しない）');

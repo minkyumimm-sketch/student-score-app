@@ -234,23 +234,15 @@ window.ScoreApi = (function () {
     return performGetWithRetry_(action, url, requestId);
   }
 
-  // SCORE-API-DEVICE-ACCESS-S1: the per-student private exam actions (B3) authenticate with their own link token
-  // (accessToken) only. The classroom device key is NEVER sent with them (and the server would not accept it for them).
-  // SCORE-EDIT-LOCK-S2: + completeStudentPrivateExams (入力完了, B3 link only).
-  var PRIVATE_EXAM_ACTIONS_ = ['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'];
-  var NO_DEVICE_KEY_ACTIONS_ = ['ping'].concat(PRIVATE_EXAM_ACTIONS_);
-  var VERIFY_ACTION_ = 'verifyDeviceAccess';
-
-  function usesDeviceKey_(action) {
-    return NO_DEVICE_KEY_ACTIONS_.indexOf(action) === -1;
-  }
-
-  // SCORE-HOME-ACCESS-S3: while the page was opened from a per-student home link, the student's own score / rank / grade
-  // actions send that link token (homeToken) INSTEAD of a device key. The device key is never sent with it, and the roster
-  // search / device / private exam actions never get the home token (the server would refuse them anyway).
+  // SCORE-OPEN-NAME-SELECT (2026-11-28): the classroom device key (S1) was retired. Normal requests carry no credential
+  // (name selection). A deviceKey field is never sent, even if a caller passes one.
+  // SCORE-HOME-ACCESS-S3: while the page was opened from a per-student home link, the student's own actions send that link
+  // token (homeToken). The roster search and the private exam (B3) actions never get the home token (the server would
+  // refuse them anyway); B3 actions authenticate with their own accessToken in the payload.
   var HOME_ACTIONS_ = ['verifyHomeAccess', 'listAvailableTests', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth',
     'submitStudentScore', 'saveScoreRank', 'getGradeHistory', 'listGradeHistory', 'saveGradeHistory',
-    'isAverageInputMember', 'listAverageInputTests', 'getSchoolGradeAverage', 'saveSchoolGradeAverage'];
+    'isAverageInputMember', 'listAverageInputTests', 'getSchoolGradeAverage', 'saveSchoolGradeAverage',
+    'listStudentSchoolAverages', 'getStudentTargetSchoolsView'];
 
   function homeActive_() {
     return !!(window.HomeAuth && typeof window.HomeAuth.isActive === 'function' && window.HomeAuth.isActive());
@@ -260,42 +252,20 @@ window.ScoreApi = (function () {
     return homeActive_() && HOME_ACTIONS_.indexOf(action) !== -1;
   }
 
-  // Builds the POST body. For device-protected actions the stored device key is added (body only, never a URL).
   function buildPostBody_(action, payload) {
     var body = Object.assign({ action: action }, payload || {});
     delete body.homeToken;
-    if (usesHomeToken_(action)) {
-      delete body.deviceKey;
-      body.homeToken = window.HomeAuth.getToken();
-    } else if (homeActive_() || action === 'verifyHomeAccess') {
-      // Home mode never sends the classroom device key (and a home-only action never goes out without the link).
-      delete body.deviceKey;
-    } else if (usesDeviceKey_(action)) {
-      // verifyDeviceAccess sends the key being registered (not yet stored); every other action sends the stored key.
-      if (action !== VERIFY_ACTION_) {
-        var key = (window.DeviceAuth && typeof window.DeviceAuth.getKey === 'function') ? window.DeviceAuth.getKey() : null;
-        if (key) body.deviceKey = key; else delete body.deviceKey;
-      }
-    } else {
-      delete body.deviceKey;
-    }
+    delete body.deviceKey;
+    if (usesHomeToken_(action)) body.homeToken = window.HomeAuth.getToken();
     return JSON.stringify(body);
   }
 
-  // The server refused the device (missing / revoked / reissued / expired key): let DeviceAuth forget the key and reset
-  // the screen. The result is still returned to the caller as-is (no retry).
+  // A home-link request that the server refused lets HomeAuth forget the link. The result is still returned to the
+  // caller as-is (no retry).
   function watchDeviceDenied_(action, promise) {
-    // SCORE-HOME-ACCESS-S3: a home-link request that the server refused lets HomeAuth forget the link (never the device key).
-    if (usesHomeToken_(action)) {
-      return promise.then(function (result) {
-        if (window.HomeAuth && window.HomeAuth.isDenied(result)) window.HomeAuth.handleDenied();
-        return result;
-      });
-    }
-    if (homeActive_()) return promise;
-    if (!usesDeviceKey_(action) || action === VERIFY_ACTION_) return promise;
+    if (!usesHomeToken_(action)) return promise;
     return promise.then(function (result) {
-      if (window.DeviceAuth && window.DeviceAuth.isDenied(result)) window.DeviceAuth.handleDenied();
+      if (window.HomeAuth && window.HomeAuth.isDenied(result)) window.HomeAuth.handleDenied();
       return result;
     });
   }
@@ -316,7 +286,7 @@ window.ScoreApi = (function () {
   }
 
   // SCORE-API-DEVICE-ACCESS-S1: the read-only actions that used to be GET (roster search, test list, score history,
-  // feedback, growth, grade history, average-input reads) are now POST + device key. They are read-only, so they keep the
+  // feedback, growth, grade history, average-input reads) are POST (no data in URLs). They are read-only, so they keep the
   // GET path's NET-2D behaviour: the request is cut off at GET_TIMEOUT_MS, and a reply that could not be read as JSON is
   // retried once. A JSON business response, including a device denial, is never retried.
   function read(action, params, baseOverride) {
