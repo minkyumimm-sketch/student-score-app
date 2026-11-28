@@ -952,8 +952,7 @@
   // SCORE-SCHOOL-AVERAGE-VIEW: which record the server used to confirm the school / grade at the time of the test.
   var SCHOOL_AVERAGE_BASIS_TEXT_ = {
     SCORE_SNAPSHOT: '（学校・学年は、この点数を登録したときの記録で確認しました）',
-    STUDENT_RECORD_UNCHANGED: '（学校・学年は、テストの後に変更のない生徒情報で確認しました）',
-    EARLIER_SCORE_SAME_SCHOOL: '（学校・学年は、それより前のテストの記録で確認しました）'
+    STUDENT_RECORD_UNCHANGED: '（学校・学年は、テストの後に変更のない生徒情報で確認しました）'
   };
 
   function renderAverageHistoryList_() {
