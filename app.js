@@ -1,4 +1,5 @@
-// GitHub Pages版 点数入力アプリ。生徒検索→テスト選択→点数入力→確認→保存。
+// GitHub Pages版 成績・進路管理アプリ（旧称：点数入力）。生徒検索→生徒ごとのメニュー（点数・順位／内申点／
+// 学年平均点の入力、これまでの結果、私立受験校）→確認→保存→同じ生徒のメニューへ戻る。
 // 既存GAS版 StudentScoreEntry.html と異なり、生年月日認証は行わない（教室共用タブレット用途で
 // 毎回8桁入力させる負担を優先し、誤登録は最終確認画面の生徒名強調表示＋講師側の修正/削除運用で
 // 対応する方針。既存GAS版StudentScoreEntry.htmlの生年月日認証はそのまま維持している）。
@@ -82,6 +83,8 @@
     // 通常点数入力state・学年平均入力stateとは完全に分離し、混線させない。
     scoreHistory: [],
     selectedHistoryEntry: null, // getScoreHistoryの1件（{test_id, test_name, japanese, math, english, science, social, five_subject_total}）
+    // SCORE-HISTORY-VIEW-1: これまでの結果の表示区分（'tests' | 'grades' | 'averages'）。
+    historyTab: 'tests',
     // STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 内申点（9教科評定）入力用のstate。
     // 通常点数入力・学年平均入力・結果履歴のいずれのstateとも完全に分離し、混線させない。
     gradeInput: freshGradeInputState_(),
@@ -114,6 +117,9 @@
   }
 
   var searchTimer = null;
+  // SCORE-HISTORY-VIEW-1: 内申点・学年平均点タブの読み込み番号。生徒切替・タブ切替・画面離脱のたびに増やし、
+  // 遅れて返った古い応答（前の生徒・前のタブ）を画面へ反映しない。
+  var historyViewSeq_ = 0;
 
   // UX-INPUT-2: 検索画面へ入るたびにstudentSearchへfocusするためのhelper。
   // focusするだけで、検索APIの発火・debounce・候補一覧には一切触れない。
@@ -166,6 +172,9 @@
     state.selectedTest = null;
     state.pendingSubjects = null;
     state.pendingRanks = null;
+    // SCORE-HISTORY-VIEW-1: 前の生徒のテスト一覧（画面上のDOM）も残さない。
+    var testListEl = document.getElementById('testList');
+    if (testListEl) testListEl.innerHTML = '';
     // Phase 2B STEP 5: 担当者判定・平均入力の状態も同じ理由で必ずクリアする。
     state.isAverageMember = false;
     state.averageAvailableTests = [];
@@ -183,6 +192,8 @@
     var historyMessageEl = document.getElementById('historyMessage');
     if (historyMessageEl) showMessage('historyMessage', '', '');
     clearHistoryDetailDisplay_();
+    // SCORE-HISTORY-VIEW-1: 前の生徒の内申点・学年平均点の表示も残さない（読み込み中の応答も無効にする）。
+    resetHistoryViews_();
     // STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 生徒を選び直したとき（共用タブレット）に、
     // 前の生徒の評定入力・取得済みrecordを一瞬たりとも引き継がない。
     resetGradeInputForNewStudent_();
@@ -224,6 +235,37 @@
     if (growthItemsEl) growthItemsEl.innerHTML = '';
     var growthEl = document.getElementById('historyRelativeGrowth');
     if (growthEl) growthEl.hidden = true;
+    var comparisonTableEl = document.getElementById('historyAverageComparisonTable');
+    if (comparisonTableEl) comparisonTableEl.innerHTML = '';
+    var comparisonEl = document.getElementById('historyAverageComparison');
+    if (comparisonEl) comparisonEl.hidden = true;
+  }
+
+  // SCORE-HISTORY-VIEW-1: 内申点・学年平均点タブの表示を消し、テスト結果タブへ戻す（DOMが無い環境でも落ちない）。
+  function resetHistoryViews_() {
+    historyViewSeq_ += 1;
+    state.historyTab = 'tests';
+    ['gradeHistoryList', 'averageHistoryList', 'averageHistoryDetail'].forEach(function (id) {
+      var e = document.getElementById(id);
+      if (e) e.innerHTML = '';
+    });
+    ['gradeHistoryMessage', 'averageHistoryMessage'].forEach(function (id) {
+      if (document.getElementById(id)) showMessage(id, '', '');
+    });
+    applyHistoryTabDisplay_();
+  }
+
+  function applyHistoryTabDisplay_() {
+    [['tests', 'historyTabTests', 'historyPanelTests'], ['grades', 'historyTabGrades', 'historyPanelGrades'],
+      ['averages', 'historyTabAverages', 'historyPanelAverages']].forEach(function (t) {
+      var tab = document.getElementById(t[1]);
+      var panel = document.getElementById(t[2]);
+      var on = state.historyTab === t[0];
+      if (tab && tab.classList && typeof tab.classList.add === 'function') {
+        if (on) tab.classList.add('active'); else tab.classList.remove('active');
+      }
+      if (panel) panel.hidden = !on;
+    });
   }
 
   function applyScoreInputRange_() {
@@ -514,8 +556,11 @@
       totalRank: ranks.totalRank
     };
 
+    var submittingStudentId = payload.studentId;
     ScoreApi.post('submitStudentScore', payload).then(function (result) {
       btn.disabled = false;
+      // SCORE-HISTORY-VIEW-1: 送信中に別の生徒へ切り替わっていたら、古い応答を新しい画面へ反映しない。
+      if (!state.selectedStudent || state.selectedStudent.studentId !== submittingStudentId) return;
       if (!result.ok) {
         // 失敗時は完了画面へ進まない（期限切れ・重複・存在しない生徒・active=false・
         // test不存在・点数validation・通信失敗のいずれも確認画面に留まって再操作を促す）。
@@ -530,11 +575,48 @@
       renderDoneFeedback_(result.feedback);
       renderDoneRelativeGrowth_(result.relativeGrowth);
 
-      // 共用タブレットのため、保存成功後は生徒に関する状態を完全にクリアする。
-      resetStudentDependentState_();
-      state.selectedStudent = null;
-      goToStep('done');
+      // SCORE-HISTORY-VIEW-1: 入力途中の値・取得済みの一覧は消すが、生徒は選んだまま完了画面を出す
+      // （「メニューに戻る」で同じ生徒の総合メニューへ。「利用終了・生徒切替」は従来どおり全部消す）。
+      finishSaveKeepingStudent_('done');
     });
+  }
+
+  // SCORE-HISTORY-VIEW-1: 保存成功後の共通処理。入力中・取得済みのデータはすべて消し（次の画面で古い値を出さない）、
+  // 選択中の生徒（教室端末は検索で選んだ生徒、家庭用リンクはリンクの本人）だけを残して完了画面を出す。
+  // 家庭用リンクでは「利用終了・生徒切替」を出さない（リンクの本人以外へは切り替えられないため）。
+  function finishSaveKeepingStudent_(doneStep) {
+    var student = state.selectedStudent;
+    resetStudentDependentState_();
+    state.selectedStudent = student;
+    // 検索時に先読みしたテスト一覧は保存前の状態（いま保存したテストがまだ入力可能に見える）なので使わない。
+    topCandidatePreload_ = null;
+    // 点数・順位・学年平均点の入力欄も空にする（評定の入力欄はresetStudentDependentState_で消える）。
+    SUBJECT_KEYS.forEach(function (key) {
+      ['s_', 'avg_'].forEach(function (prefix) { var e = document.getElementById(prefix + key); if (e) e.value = ''; });
+    });
+    RANK_FIELDS.forEach(function (f) { var e = document.getElementById(f.id); if (e) e.value = ''; });
+    var homeMode = isHomeMode_();
+    ['doneExitBtn', 'avgDoneExitBtn', 'gradeDoneExitBtn'].forEach(function (id) {
+      var b = document.getElementById(id);
+      if (b) b.hidden = homeMode;
+    });
+    goToStep(doneStep);
+  }
+
+  // SCORE-HISTORY-VIEW-1: 完了画面の「メニューに戻る」。同じ生徒の総合メニュー（テスト一覧など）を最新の状態で開き直す。
+  // 生徒が選ばれていなければ従来の最初の画面へ戻る（resetAll）。家庭用リンクはリンクの本人のメニューへ戻る。
+  function backToStudentMenu() {
+    if (isHomeMode_()) {
+      if (returnToHomeStudent_()) return;
+      resetAll();
+      return;
+    }
+    var student = state.selectedStudent;
+    if (!student) { resetAll(); return; }
+    var testList = document.getElementById('testList');
+    if (testList) testList.innerHTML = '';
+    selectStudent(student);
+    goToStep('tests');
   }
 
   // Phase 2A: 事実として確認できるプラスの成長だけを表示する（サーバー側で positive only
@@ -661,6 +743,7 @@
   // そのまま表示するだけに徹する。
 
   function showScoreHistory() {
+    resetHistoryViews_(); // SCORE-HISTORY-VIEW-1: 開くたびに「テスト結果」タブから（内申点・平均は開いたときに最新を取得）
     document.getElementById('historyStudentLabel').textContent = state.selectedStudent.displayName + ' さん';
     showMessage('historyMessage', 'info', '読み込み中…');
     document.getElementById('historyList').innerHTML = '';
@@ -778,6 +861,125 @@
       if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
       if (!state.selectedHistoryEntry || state.selectedHistoryEntry.test_id !== testId) return;
       renderRelativeGrowthList_('historyRelativeGrowth', 'historyRelativeGrowthItems', result.ok ? result.relativeGrowth : null);
+      renderHistoryAverageComparison_(state.selectedHistoryEntry, result.ok ? result.relativeGrowth : null);
+    });
+  }
+
+  // SCORE-HISTORY-VIEW-1: 結果詳細の「学年平均点との比較」（自分・学年平均点・差）。比較できる教科が1つも無い・
+  // 取得失敗のときはブロックごと出さない（上の「参考：学年平均との比較」の既存表示はそのまま）。
+  function renderHistoryAverageComparison_(entry, relativeGrowth) {
+    var box = document.getElementById('historyAverageComparison');
+    var tableHost = document.getElementById('historyAverageComparisonTable');
+    var HV = window.ScoreHistoryView;
+    if (!box || !tableHost || !HV) return;
+    tableHost.innerHTML = '';
+    var rows = HV.averageComparisonRows(entry, relativeGrowth);
+    if (!relativeGrowth || !HV.hasAnyAverage(rows)) { box.hidden = true; return; }
+    tableHost.appendChild(HV.buildAverageComparison(document, rows));
+    box.hidden = false;
+  }
+
+  // ===== SCORE-HISTORY-VIEW-1: 「これまでの結果」の3区分（テスト結果・内申点・学年平均点） =====
+  // 表示だけの追加で、書き込みは一切しない（S2の再編集許可も消費しない）。使うのは既存の読み取りactionだけ
+  // （listGradeHistory・getRelativeGrowth。教室端末キー／家庭用リンクの本人限定はapi.js・サーバー側のまま）。
+  function showHistoryTab(name) {
+    if (name !== 'tests' && name !== 'grades' && name !== 'averages') return;
+    if (!state.selectedStudent) return;
+    historyViewSeq_ += 1; // 前のタブの読み込み中の応答は捨てる
+    state.historyTab = name;
+    applyHistoryTabDisplay_();
+    if (name === 'grades') loadGradeHistoryView_();
+    if (name === 'averages') renderAverageHistoryList_();
+  }
+
+  function isHistoryViewCurrent_(seq, studentId, tab) {
+    return seq === historyViewSeq_ && state.historyTab === tab && !!state.selectedStudent && state.selectedStudent.studentId === studentId;
+  }
+
+  // 内申点（全学年）。登録済みの前期・後期の評定を年度×学年ごとに表示する。取得失敗は「未登録」と言わない。
+  function loadGradeHistoryView_() {
+    var list = document.getElementById('gradeHistoryList');
+    var HV = window.ScoreHistoryView;
+    if (!list) return;
+    list.innerHTML = '';
+    if (!HV) { showMessage('gradeHistoryMessage', '', '内申点を表示できませんでした。ページを開き直してください。'); return; }
+    var seq = historyViewSeq_;
+    var studentId = state.selectedStudent.studentId;
+    showMessage('gradeHistoryMessage', 'info', '読み込み中…');
+    ScoreApi.read('listGradeHistory', { studentId: studentId }).then(function (result) {
+      if (!isHistoryViewCurrent_(seq, studentId, 'grades')) return;
+      if (!result || !result.ok) {
+        showMessage('gradeHistoryMessage', '', ((result && result.error) || '読み込めませんでした。') + '\nもう一度「内申点」を押してください。直らない場合は先生に伝えてください。');
+        return;
+      }
+      var groups = HV.groupGradeRecords(result.history);
+      if (!groups.length) {
+        showMessage('gradeHistoryMessage', '', 'まだ登録された内申点はありません。');
+        return;
+      }
+      showMessage('gradeHistoryMessage', '', '');
+      groups.forEach(function (g) { list.appendChild(HV.buildGradeGroupCard(document, g)); });
+      var note = document.createElement('div');
+      note.className = 'hint';
+      note.textContent = '合計は、その教科がすべて登録されているときだけ表示します。増減は同じ年度・学年の前期→後期です。';
+      list.appendChild(note);
+    });
+  }
+
+  // 学年平均点。テスト結果（state.scoreHistory、この画面を開いたときに取得済み）からテストを選ぶと、そのテストの
+  // 学年平均点を表示する（1テストずつ取得する。全テスト分を一度に取りに行かない）。
+  function renderAverageHistoryList_() {
+    var list = document.getElementById('averageHistoryList');
+    var detail = document.getElementById('averageHistoryDetail');
+    if (!list) return;
+    list.innerHTML = '';
+    if (detail) detail.innerHTML = '';
+    showMessage('averageHistoryMessage', '', '');
+    if (!state.scoreHistory.length) {
+      showMessage('averageHistoryMessage', '', 'まだ登録された結果はありません。');
+      return;
+    }
+    state.scoreHistory.forEach(function (entry) {
+      var item = document.createElement('div');
+      item.className = 'tap-item';
+      item.textContent = entry.test_name;
+      item.onclick = function () { selectAverageHistoryEntry_(entry); };
+      list.appendChild(item);
+    });
+  }
+
+  function selectAverageHistoryEntry_(entry) {
+    var detail = document.getElementById('averageHistoryDetail');
+    var HV = window.ScoreHistoryView;
+    if (!detail || !state.selectedStudent) return;
+    detail.innerHTML = '';
+    if (!HV) { showMessage('averageHistoryMessage', '', '学年平均点を表示できませんでした。ページを開き直してください。'); return; }
+    historyViewSeq_ += 1; // 直前に選んだテストの応答は捨てる（二重タップ・別テストへの切替）
+    var seq = historyViewSeq_;
+    var studentId = state.selectedStudent.studentId;
+    var testId = entry.test_id;
+    showMessage('averageHistoryMessage', 'info', entry.test_name + 'を読み込み中…');
+    ScoreApi.read('getRelativeGrowth', { studentId: studentId, testId: testId }).then(function (result) {
+      if (!isHistoryViewCurrent_(seq, studentId, 'averages')) return;
+      if (!result || !result.ok) {
+        showMessage('averageHistoryMessage', '', ((result && result.error) || '読み込めませんでした。') + '\nもう一度テストを選んでください。');
+        return;
+      }
+      var rows = HV.averageComparisonRows(entry, result.relativeGrowth);
+      var title = document.createElement('div');
+      title.className = 'view-card-title';
+      title.textContent = entry.test_name;
+      detail.appendChild(title);
+      if (!HV.hasAnyAverage(rows)) {
+        showMessage('averageHistoryMessage', '', entry.test_name + 'の学年平均点は未登録です。');
+        return;
+      }
+      showMessage('averageHistoryMessage', '', '');
+      detail.appendChild(HV.buildAverageComparison(document, rows));
+      var note = document.createElement('div');
+      note.className = 'hint';
+      note.textContent = '学年平均点は、そのテストを受けたときの学校・学年の平均です。平均が未登録の教科は「—」です。';
+      detail.appendChild(note);
     });
   }
 
@@ -843,6 +1045,7 @@
   }
 
   function backToTestsFromHistory() {
+    resetHistoryViews_(); // SCORE-HISTORY-VIEW-1: 読み込み中の内申点・平均の応答を捨てる
     // 通常テスト一覧はstateに残っているため再取得しない（backToTestsFromAverageと同じ考え方）。
     renderTestList();
     goToStep('tests');
@@ -987,8 +1190,11 @@
       expectedUpdatedAt: state.averageExpectedUpdatedAt
     };
 
+    var savingStudentId = payload.studentId;
     ScoreApi.post('saveSchoolGradeAverage', payload, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL).then(function (result) {
       btn.disabled = false;
+      // SCORE-HISTORY-VIEW-1: 保存中に別の生徒へ切り替わっていたら反映しない。
+      if (!state.selectedStudent || state.selectedStudent.studentId !== savingStudentId) return;
       if (!result.ok) {
         // STEP C: 競合(CONFLICT)の場合は、古い値のまま突き進ませず最新データを自動で
         // 読み直す（selectAverageTest_を再利用し、expectedUpdatedAtも最新化される）。
@@ -1005,11 +1211,8 @@
       }
 
       document.getElementById('avgDoneTest').textContent = state.averageSelectedTest.testName;
-      // 通常点数入力の保存成功時と同じく、共用タブレットのため生徒に関する状態を完全にクリアする
-      // （resetStudentDependentState_が平均入力state自体も併せてクリアする）。
-      resetStudentDependentState_();
-      state.selectedStudent = null;
-      goToStep('avg-done');
+      // SCORE-HISTORY-VIEW-1: 平均入力のstate・入力値は消し（resetStudentDependentState_）、生徒は選んだまま完了画面へ。
+      finishSaveKeepingStudent_('avg-done');
     });
   }
 
@@ -1318,11 +1521,8 @@
       document.getElementById('gdone_term').textContent = record.term;
       renderGradeDoneResult_(record);
 
-      // 共用タブレットのため、保存成功後は生徒に関する状態を完全にクリアする
-      // （既存submitScore/saveAverageScoreの保存成功時と同じ方針）。
-      resetStudentDependentState_();
-      state.selectedStudent = null;
-      goToStep('grade-done');
+      // SCORE-HISTORY-VIEW-1: 評定の入力値・取得済みrecordは消し、生徒は選んだまま完了画面へ（submitScoreと同じ）。
+      finishSaveKeepingStudent_('grade-done');
     });
   }
 
@@ -2121,6 +2321,8 @@
     // Phase 2D STEP 3: これまでの結果を見る
     showScoreHistory: showScoreHistory,
     backToTestsFromHistory: backToTestsFromHistory,
+    showHistoryTab: showHistoryTab, // SCORE-HISTORY-VIEW-1
+    backToStudentMenu: backToStudentMenu, // SCORE-HISTORY-VIEW-1: 保存後に同じ生徒のメニューへ
     backToScoreHistory: backToScoreHistory,
     // STEP B: 学年順位の後追い入力
     saveHistoryRank: saveHistoryRank_,

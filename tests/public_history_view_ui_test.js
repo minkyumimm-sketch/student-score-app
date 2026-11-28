@@ -1,0 +1,557 @@
+// SCORE-HISTORY-VIEW-1: タイトル変更・保存後に同じ生徒のメニューへ戻る・これまでの結果の3区分（テスト結果／内申点／学年平均点）。
+//
+// Same method as tests/public_home_access_ui_test.js (fake DOM from the real index.html, real config.js / device-auth.js /
+// api.js / history-view.js / app.js in node:vm). The harness is copied (kept local so the existing tests stay unchanged), with
+// one addition: a handler may return a Promise (a reply that arrives later) to test late / out-of-order responses.
+// Synthetic students, keys, links and scores only; no network, no real data.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const PUBLIC_DIR = path.join(__dirname, '..');
+let pass = 0;
+let fail = 0;
+function check_(cond, label) {
+  if (cond) { pass++; console.log('  ok  ' + label); } else { fail++; console.error('FAIL: ' + label); }
+}
+
+// ===== fake DOM (copied) =====
+function parseAttrs(attrString) {
+  const attrs = {};
+  const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*"([^"]*)")?/g;
+  let m;
+  while ((m = re.exec(attrString))) attrs[m[1]] = m[2] === undefined ? true : m[2];
+  return attrs;
+}
+class FakeElement {
+  constructor(tag, id) {
+    this.tagName = (tag || 'div').toUpperCase(); this.id = id || ''; this.children = []; this.hidden = false; this.disabled = false;
+    this.className = ''; this.textContent = ''; this._innerHTML = ''; this._value = ''; this._listeners = {}; this.style = {};
+    this.onclick = null; this.oninput = null; if (this.tagName === 'SELECT') this.options = [];
+  }
+  get classList() {
+    const self = this;
+    return {
+      add: (c) => { if (self.className.split(/\s+/).indexOf(c) === -1) self.className = (self.className + ' ' + c).trim(); },
+      remove: (c) => { self.className = self.className.split(/\s+/).filter((x) => x !== c).join(' '); },
+      contains: (c) => self.className.split(/\s+/).indexOf(c) !== -1
+    };
+  }
+  get value() { if (this.tagName === 'SELECT') { const o = this.options[this.selectedIndex]; return o ? o.value : ''; } return this._value; }
+  set value(v) { if (this.tagName === 'SELECT') { const t = String(v); this.selectedIndex = this.options.findIndex((o) => o.value === t); return; } this._value = v; }
+  get innerHTML() { return this._innerHTML; }
+  set innerHTML(html) { this._innerHTML = html; if (html === '') this.children = []; }
+  appendChild(child) { this.children.push(child); if (this.tagName === 'SELECT' && child.tagName === 'OPTION') this.options.push(child); return child; }
+  addEventListener(type, handler) { (this._listeners[type] = this._listeners[type] || []).push(handler); }
+  click() { if (typeof this.onclick === 'function') this.onclick(); }
+  focus() { this._focused = true; }
+}
+function buildDocumentStub(html) {
+  const elementsById = new Map();
+  const tagRe = /<(\w+)\b([^>]*)>/g;
+  let tm;
+  while ((tm = tagRe.exec(html))) {
+    const attrs = parseAttrs(tm[2]);
+    if (!attrs.id || elementsById.has(attrs.id)) continue;
+    const el = new FakeElement(tm[1], attrs.id);
+    if (typeof attrs.class === 'string') el.className = attrs.class;
+    if (attrs.hidden === true) el.hidden = true;
+    if (tm[1].toLowerCase() === 'select') el.selectedIndex = -1;
+    elementsById.set(attrs.id, el);
+  }
+  return {
+    getElementById: (id) => elementsById.get(id) || null,
+    createElement: (tag) => new FakeElement(tag),
+    querySelectorAll: (selector) => {
+      if (selector !== '.step') throw new Error('unsupported selector ' + selector);
+      const r = []; elementsById.forEach((el) => { if (el.classList.contains('step')) r.push(el); }); return r;
+    }
+  };
+}
+
+// ===== fetch mock (records url, method, body). A handler may return a Promise for a later reply. =====
+function makeJsonResponse_(obj) {
+  const text = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  return { status: 200, ok: true, redirected: false, url: 'https://script.google.com/macros/s/fake/exec', headers: { get: () => 'application/json' }, text: () => Promise.resolve(text) };
+}
+function makeFetchMock(state) {
+  return function (url, opts) {
+    const method = (opts && opts.method) || 'GET';
+    const payload = method === 'POST' ? JSON.parse(opts.body) : {};
+    state.calls.push({ url: String(url), method, action: payload.action, payload });
+    const h = state.handlers[payload.action];
+    if (!h) return Promise.resolve(makeJsonResponse_({ ok: false, error: 'mock: action not registered: ' + payload.action }));
+    const out = h(payload, state.calls.filter((c) => c.action === payload.action).length);
+    if (out && typeof out.then === 'function') return out.then((v) => (v && v.__networkError ? Promise.reject(new Error('Failed to fetch')) : makeJsonResponse_(v)));
+    if (out && out.__networkError) return Promise.reject(new Error('Failed to fetch'));
+    return Promise.resolve(makeJsonResponse_(out));
+  };
+}
+function makeFastTimers() {
+  let nextId = 1; const handles = new Map();
+  return {
+    setTimeout: (fn) => { const id = nextId++; handles.set(id, setImmediate(() => { if (handles.has(id)) { handles.delete(id); fn(); } })); return id; },
+    clearTimeout: (id) => { const h = handles.get(id); if (h) { clearImmediate(h); handles.delete(id); } }
+  };
+}
+function tick(n) { let p = Promise.resolve(); for (let i = 0; i < (n || 8); i++) p = p.then(() => new Promise((r) => setImmediate(r))); return p; }
+function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
+
+const KEY_A = 'dv1_' + '0a'.repeat(32);
+const HS = 'hs1_' + '7d'.repeat(32);
+const PE_TOKEN = 'pe1_' + '9c'.repeat(32);
+const STORAGE_KEY = 'scoreApp.deviceKey.v1';
+const STU_A = { studentId: 'S9001', displayName: '合成生徒A', grade: '中2' };
+const STU_B = { studentId: 'S9002', displayName: '合成生徒B', grade: '中3' };
+
+function loadSandbox(handlers, opts) {
+  const o = opts || {};
+  const document_ = buildDocumentStub(fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8'));
+  const fetchState = { handlers: handlers || {}, calls: [] };
+  const timers = makeFastTimers();
+  const consoleLog = [];
+  const rec = (k) => function () { consoleLog.push(k + ':' + Array.prototype.map.call(arguments, (a) => { try { return typeof a === 'string' ? a : JSON.stringify(a); } catch (e) { return String(a); } }).join(' ')); };
+  const store = Object.assign({}, o.stored === undefined ? {} : { [STORAGE_KEY]: o.stored });
+  const storageLog = [];
+  const localStorage = { getItem: (k) => { storageLog.push('get:' + k); return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+    setItem: (k, v) => { storageLog.push('set:' + k); store[k] = String(v); },
+    removeItem: (k) => { storageLog.push('remove:' + k); delete store[k]; } };
+  const location = { hash: o.hash || '', pathname: '/student-score-app/index.html', search: '' };
+  const windowListeners = {};
+  const sandbox = {
+    document: document_, fetch: makeFetchMock(fetchState), AbortController: global.AbortController,
+    console: { log: rec('log'), warn: rec('warn'), error: rec('error'), info: rec('info') },
+    setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, location: location,
+    history: { replaceState: (s, t, url) => { const u = String(url); const i = u.indexOf('#'); location.hash = i === -1 ? '' : u.slice(i); } },
+    addEventListener: (type, fn) => { (windowListeners[type] = windowListeners[type] || []).push(fn); },
+    confirm: () => true,
+    localStorage: localStorage
+  };
+  sandbox.window = sandbox;
+  const context = vm.createContext(sandbox);
+  ['config.js', 'device-auth.js', 'api.js', 'history-view.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
+  return { context, document: document_, fetchState, consoleLog, store, storageLog, windowListeners };
+}
+const STEPS = ['device', 'home', 'search', 'tests', 'score', 'confirm', 'done', 'score-history', 'score-history-detail',
+  'avg-tests', 'avg-form', 'avg-confirm', 'avg-done', 'grade-select', 'grade-form', 'grade-confirm', 'grade-done', 'private-exams'];
+const activeStep = (sb) => { let r = null; STEPS.forEach((s) => { const el = sb.document.getElementById('step-' + s); if (el && el.classList.contains('active')) r = s; }); return r; };
+const el = (sb, id) => sb.document.getElementById(id);
+const calls = (sb, action) => sb.fetchState.calls.filter((c) => c.action === action);
+function flatten(node) {
+  if (!node) return '';
+  return [node.textContent || ''].concat((node.children || []).map(flatten)).join(' ');
+}
+// 表の各行（view-row）を「教科|値|値|値」の文字列にする
+function rows(node) {
+  const out = [];
+  (function walk(n) {
+    if (!n) return;
+    if (/\bview-row\b/.test(n.className || '')) out.push(n.children.map((c) => c.textContent).join('|'));
+    (n.children || []).forEach(walk);
+  })(node);
+  return out;
+}
+
+const HISTORY = [
+  { test_id: 'T2', test_name: '合成2学期中間', english: 80, math: 0, science: 55, social: 61, japanese: 70, five_subject_total: 266,
+    english_rank: null, math_rank: null, science_rank: null, social_rank: null, japanese_rank: null, total_rank: null },
+  { test_id: 'T1', test_name: '合成1学期期末', english: 60, math: 50, science: null, social: 40, japanese: 45, five_subject_total: null,
+    english_rank: null, math_rank: null, science_rank: null, social_rank: null, japanese_rank: null, total_rank: null }
+];
+function fact(gap) { return gap === null ? { current_comparable: false, current_incomparable_reason: 'AVERAGE_MISSING', current_gap: null, comparable: false } : { current_comparable: true, current_gap: gap, comparable: false }; }
+const RG_T2 = { current_test_id: 'T2', subjects: { english: fact(12.4), math: fact(-50.5), science: fact(0), social: fact(null), japanese: fact(-3) }, five_subject: fact(null) };
+const RG_T1_NONE = { current_test_id: 'T1', subjects: { english: fact(null), math: fact(null), science: fact(null), social: fact(null), japanese: fact(null) }, five_subject: fact(null) };
+function grade(year, gradeLevel, term, subjects, status) {
+  const s = Object.assign({ japanese: null, social: null, math: null, science: null, music: null, art: null, pe: null, tech_home: null, english: null }, subjects);
+  return { studentId: 'S9001', year, grade: gradeLevel, term, subjects: s, confirmationStatus: status || 'confirmed', revision: 1, updatedAt: '2026-10-01T00:00:00.000Z', sonNaishin: null, kansanNaishin: null, referenceScore300: null };
+}
+const ALL3 = { japanese: 3, social: 3, math: 3, science: 3, music: 3, art: 3, pe: 3, tech_home: 3, english: 3 };
+const GRADE_HISTORY = [
+  grade(2026, '中3', '仮評定', Object.assign({}, ALL3, { math: 5 })),
+  grade(2026, '中2', '後期', Object.assign({}, ALL3, { math: 4, english: 4 }), 'unconfirmed'),
+  grade(2026, '中2', '前期', ALL3),
+  grade(2025, '中1', '前期', { japanese: 4, social: 2, math: 3, science: 3, english: null })
+];
+
+function handlers(extra) {
+  return Object.assign({
+    ping: () => ({ ok: true }),
+    searchScoreEntryStudents: (p) => (p.deviceKey === KEY_A ? { ok: true, students: [STU_A, STU_B] } : { ok: false, error: 'x', errorCode: 'DEVICE_ACCESS_DENIED' }),
+    listAvailableTests: (p) => (p.deviceKey === KEY_A || p.homeToken === HS ? { ok: true, tests: [{ testId: 'T3', testName: '合成期末' }] } : { ok: false, error: 'x', errorCode: p.homeToken ? 'HOME_ACCESS_DENIED' : 'DEVICE_ACCESS_DENIED' }),
+    isAverageInputMember: (p) => ({ ok: true, isMember: true }),
+    submitStudentScore: () => ({ ok: true, score: {}, feedback: [{ text: '英語が前回より5点UP' }] }),
+    getScoreHistory: () => ({ ok: true, history: HISTORY }),
+    getScoreFeedback: () => ({ ok: true, feedback: [] }),
+    getRelativeGrowth: (p) => ({ ok: true, relativeGrowth: p.testId === 'T2' ? RG_T2 : RG_T1_NONE }),
+    listGradeHistory: () => ({ ok: true, history: GRADE_HISTORY }),
+    getGradeHistory: () => ({ ok: true, record: null }),
+    saveGradeHistory: () => ({ ok: true, record: grade(2026, '中2', '後期', ALL3) }),
+    listAverageInputTests: () => ({ ok: true, tests: [{ testId: 'T3', testName: '合成期末' }] }),
+    getSchoolGradeAverage: () => ({ ok: true, average: null }),
+    saveSchoolGradeAverage: () => ({ ok: true, average: {} }),
+    verifyHomeAccess: (p) => (p.homeToken === HS ? { ok: true, student: { studentId: 'S9001', displayName: '合成生徒A', grade: '中2' }, expiresAt: '2027-11-27T00:00:00.000Z' } : { ok: false, error: 'x', errorCode: 'HOME_ACCESS_DENIED' }),
+    listStudentPrivateExams: (p) => (p.accessToken === PE_TOKEN ? { ok: true, displayName: '合成生徒B', examYear: 2027, today: '2026-11-28', maxPrivateExams: 10, privateExams: [], entryState: 'open' } : { ok: false, error: 'pe', errorCode: 'PRIVATE_EXAM_ACCESS_DENIED' })
+  }, extra || {});
+}
+async function pick(sb, index) {
+  el(sb, 'studentSearch').value = '合成';
+  sb.context.ScoreAppUi.onStudentSearchInput();
+  await tick(10);
+  el(sb, 'studentList').children[index || 0].click();
+  await tick(10);
+}
+async function enterScore(sb) {
+  el(sb, 'testList').children[0].click();
+  ['english', 'math', 'science', 'social', 'japanese'].forEach((k) => { el(sb, 's_' + k).value = '50'; });
+  sb.context.ScoreAppUi.goToConfirm();
+}
+const WRITE_ACTIONS = ['submitStudentScore', 'saveScoreRank', 'saveGradeHistory', 'saveSchoolGradeAverage', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'];
+const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c.action) !== -1);
+
+(async () => {
+  // ---- T1: タイトル（アプリ名だけ変える。操作名・URL・action・接続先は変えない）
+  {
+    const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+    check_(/<title>成績・進路管理<\/title>/.test(html) && /<h1>成績・進路管理<\/h1>/.test(html) && html.indexOf('<title>点数入力</title>') === -1, 'T1-1 タイトル・見出しは「成績・進路管理」');
+    check_(/点数・順位を入力/.test(html) && /内申点（9教科評定）を入力する/.test(html) && /学年平均を登録する/.test(html) && /これまでの結果を見る/.test(html), 'T1-2 メニューの操作名（点数・順位／内申点／学年平均／これまでの結果）は残す');
+    const app = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
+    check_(['submitStudentScore', 'saveScoreRank', 'saveGradeHistory', 'saveSchoolGradeAverage', 'listGradeHistory', 'getRelativeGrowth', 'getScoreHistory'].every((a) => app.indexOf("'" + a + "'") !== -1), 'T1-3 API action名は変えない');
+    check_(/<script src="history-view\.js"><\/script>\s*<script src="app\.js"><\/script>/.test(html), 'T1-4 history-view.jsをapp.jsの前に読み込む');
+  }
+
+  // ---- T2: 教室端末。点数保存 → 完了画面 → 「メニューに戻る」で同じ生徒の総合メニュー（最新のテスト一覧を取り直す）
+  {
+    const sb = loadSandbox(handlers(), { stored: KEY_A });
+    await tick(6);
+    await pick(sb, 0);
+    check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん' && el(sb, 'backToSearchBtn').hidden === false && /id="backToSearchBtn"[^>]*>利用終了・生徒切替</.test(fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8')), 'T2-1 （前提）生徒メニュー。「利用終了・生徒切替」を表示');
+    await enterScore(sb);
+    check_(activeStep(sb) === 'confirm', 'T2-2 （前提）確認画面（複数ステップの途中では戻らない）');
+    const latBefore = calls(sb, 'listAvailableTests').length;
+    sb.context.ScoreAppUi.submitScore();
+    await tick(10);
+    check_(activeStep(sb) === 'done' && el(sb, 'doneStudent').textContent === '合成生徒A' && el(sb, 'doneExitBtn').hidden === false, 'T2-3 保存成功で完了メッセージ（既存の完了画面）・「利用終了・生徒切替」も出す');
+    check_(flatten(el(sb, 'doneFeedback')).indexOf('5点UP') !== -1, 'T2-4 完了画面のフィードバック表示は維持');
+    sb.context.ScoreAppUi.backToStudentMenu();
+    await tick(10);
+    check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん', 'T2-5 「メニューに戻る」で同じ生徒の総合メニューへ');
+    check_(calls(sb, 'listAvailableTests').length === latBefore + 1 && calls(sb, 'listAvailableTests').slice(-1)[0].payload.studentId === 'S9001', 'T2-6 戻ったときにテスト一覧を最新に取り直す（同じ生徒ID）');
+    el(sb, 'testList').children[0].click();
+    check_(['english', 'math', 'science', 'social', 'japanese'].every((k) => el(sb, 's_' + k).value === ''), 'T2-8 次の入力画面に前回の点数を出さない');
+    check_(calls(sb, 'submitStudentScore').length === 1, 'T2-9 保存は1回だけ（自動再送なし）');
+    // 利用終了: 生徒の情報を残さない
+    sb.context.ScoreAppUi.backToTests();
+    sb.context.ScoreAppUi.backToSearch();
+    check_(activeStep(sb) === 'search' && el(sb, 'testList').children.length === 0, 'T2-10 「利用終了・生徒切替」で名前検索へ・前の生徒の一覧を消す');
+  }
+
+  // ---- T3: 失敗・通信不明・認証失効は成功扱いにしない
+  {
+    const sb = loadSandbox(handlers({ submitStudentScore: () => ({ ok: false, error: '入力期限を過ぎています。' }) }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0); await enterScore(sb);
+    sb.context.ScoreAppUi.submitScore();
+    await tick(10);
+    check_(activeStep(sb) === 'confirm' && /入力期限/.test(el(sb, 'confirmMessage').textContent), 'T3-1 サーバーの拒否は確認画面に留まる（完了にしない）');
+  }
+  {
+    const sb = loadSandbox(handlers({ submitStudentScore: () => ({ __networkError: true }) }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0); await enterScore(sb);
+    sb.context.ScoreAppUi.submitScore();
+    await tick(10);
+    check_(activeStep(sb) === 'confirm' && calls(sb, 'submitStudentScore').length === 1 && /通信エラー/.test(el(sb, 'confirmMessage').textContent), 'T3-2 通信失敗は完了にせず、自動再送もしない（POST 1回）');
+  }
+  {
+    const sb = loadSandbox(handlers({ submitStudentScore: () => ({ ok: false, error: 'この端末は登録されていないか、登録が無効になっています。', errorCode: 'DEVICE_ACCESS_DENIED' }) }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0); await enterScore(sb);
+    sb.context.ScoreAppUi.submitScore();
+    await tick(10);
+    check_(activeStep(sb) === 'device' && !sb.store[STORAGE_KEY], 'T3-3 端末の登録が無効になったら端末登録画面へ（完了画面・メニューへは行かない）');
+    sb.context.ScoreAppUi.backToStudentMenu();
+    await tick(6);
+    check_(activeStep(sb) === 'device', 'T3-4 その後「メニューに戻る」を押しても前の生徒のメニューは出ない');
+  }
+
+  // ---- T4: 内申点・学年平均点の保存後も同じ生徒のメニューへ。CONFLICTは完了にしない
+  {
+    const sb = loadSandbox(handlers(), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showGradeInput();
+    sb.context.ScoreAppUi.goToGradeForm();
+    await tick(8);
+    el(sb, 'g_japanese').value = '4';
+    sb.context.ScoreAppUi.goToGradeConfirm();
+    sb.context.ScoreAppUi.saveGradeHistoryEntry();
+    await tick(10);
+    check_(activeStep(sb) === 'grade-done' && el(sb, 'gradeDoneExitBtn').hidden === false, 'T4-1 内申点の保存成功 → 完了画面');
+    check_(el(sb, 'g_japanese').value === '', 'T4-2 保存後、評定の入力欄は消す（次の画面で古い値を出さない）');
+    sb.context.ScoreAppUi.backToStudentMenu();
+    await tick(10);
+    check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん', 'T4-3 内申点の保存後も同じ生徒のメニューへ戻る');
+    check_(el(sb, 'showAverageInputBtn').hidden === false, 'T4-4 （担当者）学年平均ボタンは担当者判定を取り直して表示');
+    sb.context.ScoreAppUi.showAverageInputTests();
+    await tick(8);
+    el(sb, 'avgTestList').children[0].click();
+    await tick(8);
+    el(sb, 'avg_english').value = '55.5';
+    sb.context.ScoreAppUi.goToAverageConfirm();
+    sb.context.ScoreAppUi.saveAverageScore();
+    await tick(10);
+    check_(activeStep(sb) === 'avg-done', 'T4-5 学年平均点の保存成功 → 完了画面');
+    sb.context.ScoreAppUi.backToStudentMenu();
+    await tick(10);
+    check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん' && el(sb, 'avg_english').value === '', 'T4-6 学年平均点の保存後も同じ生徒のメニュー・入力値は残さない');
+  }
+  {
+    const sb = loadSandbox(handlers({ saveGradeHistory: () => ({ ok: false, error: '別の画面から更新されています。', errorCode: 'CONFLICT' }) }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showGradeInput();
+    sb.context.ScoreAppUi.goToGradeForm();
+    await tick(8);
+    el(sb, 'g_japanese').value = '4';
+    sb.context.ScoreAppUi.goToGradeConfirm();
+    sb.context.ScoreAppUi.saveGradeHistoryEntry();
+    await tick(12);
+    check_(activeStep(sb) === 'grade-form' && calls(sb, 'saveGradeHistory').length === 1, 'T4-7 CONFLICTは完了にせず最新を読み直す（保存は1回だけ）');
+  }
+  {
+    const sb = loadSandbox(handlers({ saveSchoolGradeAverage: () => ({ ok: false, error: '担当者ではありません。' }) }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showAverageInputTests();
+    await tick(8);
+    el(sb, 'avgTestList').children[0].click();
+    await tick(8);
+    el(sb, 'avg_english').value = '55';
+    sb.context.ScoreAppUi.goToAverageConfirm();
+    sb.context.ScoreAppUi.saveAverageScore();
+    await tick(10);
+    check_(activeStep(sb) === 'avg-confirm', 'T4-8 学年平均点の書込みを拒否されたら完了にしない（担当者条件はサーバーのまま）');
+  }
+
+  // ---- T5: 家庭用リンク（S3）。保存後は本人のメニュー。「利用終了・生徒切替」は出さない。他の生徒へ行けない
+  {
+    const sb = loadSandbox(handlers(), { hash: '#hs=' + HS });
+    await tick(12);
+    check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん', 'T5-1 （前提）家庭用リンクで本人のメニュー');
+    await enterScore(sb);
+    sb.context.ScoreAppUi.submitScore();
+    await tick(10);
+    const sc = calls(sb, 'submitStudentScore');
+    check_(activeStep(sb) === 'done' && el(sb, 'doneExitBtn').hidden === true && sc.length === 1 && sc[0].payload.homeToken === HS && !('deviceKey' in sc[0].payload), 'T5-2 家庭用: 保存はhomeTokenだけ・完了画面に「利用終了・生徒切替」を出さない');
+    sb.context.ScoreAppUi.backToStudentMenu();
+    await tick(10);
+    check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん' && calls(sb, 'searchScoreEntryStudents').length === 0, 'T5-3 家庭用: 本人のメニューへ戻る（名簿・検索は呼ばない）');
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    await tick(8);
+    const lg = calls(sb, 'listGradeHistory');
+    check_(lg.length === 1 && lg[0].payload.homeToken === HS && !('deviceKey' in lg[0].payload) && lg[0].payload.studentId === 'S9001', 'T5-4 家庭用: 内申点の取得もhomeTokenだけ（本人のID）');
+    check_(sb.storageLog.every((x) => x.indexOf('set:') !== 0), 'T5-5 家庭用: localStorageに何も保存しない');
+  }
+
+  // ---- T6: B3専用リンクからは成績・内申点の画面へ行けない
+  {
+    const sb = loadSandbox(handlers(), { hash: '#pe=' + PE_TOKEN });
+    await tick(12);
+    check_(activeStep(sb) === 'private-exams', 'T6-1 （前提）B3リンクは私立受験校の画面');
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    sb.context.ScoreAppUi.backToStudentMenu();
+    await tick(10);
+    check_(calls(sb, 'listGradeHistory').length === 0 && calls(sb, 'getScoreHistory').length === 0 && calls(sb, 'getRelativeGrowth').length === 0 && calls(sb, 'listAvailableTests').length === 0,
+      'T6-2 B3リンクのままでは内申点・成績・テスト一覧を一切取得しない');
+    check_(activeStep(sb) === 'device', 'T6-3 B3画面から「メニューに戻る」相当の操作をしても未登録端末の最初の画面（成績メニューは開かない）');
+  }
+
+  // ---- T7: これまでの結果の3区分（テスト結果・内申点・学年平均点）
+  {
+    const sb = loadSandbox(handlers(), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    check_(activeStep(sb) === 'score-history' && el(sb, 'historyPanelTests').hidden === false && el(sb, 'historyPanelGrades').hidden === true && el(sb, 'historyPanelAverages').hidden === true && el(sb, 'historyTabTests').classList.contains('active'),
+      'T7-1 開いたときは「テスト結果」タブ（既存の一覧）');
+    check_(el(sb, 'historyList').children.length === 2, 'T7-2 テスト結果の一覧（既存表示）を維持');
+    // テスト結果の詳細: 学年平均点との比較
+    el(sb, 'historyList').children[0].click();
+    await tick(10);
+    const cmp = rows(el(sb, 'historyAverageComparisonTable'));
+    check_(el(sb, 'historyAverageComparison').hidden === false && cmp[0] === '教科|自分|学年平均点|差', 'T7-3 結果詳細に「学年平均点との比較」（教科・自分・学年平均点・差）');
+    check_(cmp.indexOf('英語|80|67.6|+12.4') !== -1, 'T7-4 平均点差＝本人−学年平均点（英語 80−67.6＝+12.4）');
+    check_(cmp.indexOf('数学|0|50.5|−50.5') !== -1, 'T7-5 0点は正しい点数として扱う（数学0点・平均50.5・差−50.5）');
+    check_(cmp.indexOf('理科|55|55|±0') !== -1, 'T7-6 同点は±0');
+    check_(cmp.indexOf('社会|61|—|') !== -1, 'T7-7 平均が未登録の教科は「—」で差を出さない（他の値で補わない）');
+    check_(cmp.indexOf('5教科合計|266|—|') !== -1, 'T7-8 5教科の平均がそろわなければ合計の平均・差は出さない');
+    sb.context.ScoreAppUi.backToScoreHistory();
+    el(sb, 'historyList').children[1].click();
+    await tick(10);
+    check_(el(sb, 'historyAverageComparison').hidden === true, 'T7-9 比較できる教科が無いテストでは比較ブロックを出さない');
+    sb.context.ScoreAppUi.backToScoreHistory();
+
+    // 内申点タブ
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    await tick(10);
+    check_(el(sb, 'historyPanelGrades').hidden === false && el(sb, 'historyPanelTests').hidden === true && el(sb, 'historyTabGrades').classList.contains('active'), 'T7-10 内申点タブへ切り替え');
+    const cards = el(sb, 'gradeHistoryList').children.filter((c) => c.className === 'view-card');
+    const titles = cards.map((c) => c.children[0].textContent);
+    check_(JSON.stringify(titles) === JSON.stringify(['2026年度 中2', '2025年度 中1']), 'T7-11 年度×学年ごと（中1・中2も表示・過年度も表示）');
+    check_(flatten(el(sb, 'gradeHistoryList')).indexOf('中3') === -1, 'T7-12 講師用の仮評定は表示しない');
+    const c2 = rows(cards[0]);
+    check_(c2.indexOf('数学|3|4|+1') !== -1 && c2.indexOf('国語|3|3|±0') !== -1, 'T7-13 前期→後期の増減');
+    check_(c2.indexOf('5教科合計（25点満点）|15|17|+2') !== -1 && c2.indexOf('9教科合計（45点満点）|27|29|+2') !== -1, 'T7-14 5教科合計（25点満点）・9教科合計（45点満点）');
+    check_(flatten(cards[0]).indexOf('先生の確認前') !== -1, 'T7-15 先生の確認前の評定はその旨を表示');
+    const c1 = rows(cards[1]);
+    check_(c1[0] === '教科|前期|後期（未登録）|増減' && c1.indexOf('英語|—|—|') !== -1 && c1.indexOf('社会|2|—|') !== -1, 'T7-16 後期のみ未登録・未入力の教科は「—」（0にしない）');
+    check_(c1.indexOf('5教科合計（25点満点）|—|—|') !== -1 && c1.indexOf('9教科合計（45点満点）|—|—|') !== -1, 'T7-17 未登録の教科があれば合計は確定値として出さない');
+    check_(flatten(el(sb, 'gradeHistoryList')).indexOf('換算') === -1 && flatten(el(sb, 'gradeHistoryList')).indexOf('65') === -1, 'T7-18 内申点タブに都立入試の換算内申は出さない（9教科合計と混同させない）');
+
+    // 学年平均点タブ
+    sb.context.ScoreAppUi.showHistoryTab('averages');
+    check_(el(sb, 'averageHistoryList').children.length === 2 && el(sb, 'historyPanelAverages').hidden === false, 'T7-19 学年平均点タブ: テストを選ぶ一覧');
+    el(sb, 'averageHistoryList').children[0].click();
+    await tick(10);
+    const av = rows(el(sb, 'averageHistoryDetail'));
+    check_(av.indexOf('英語|80|67.6|+12.4') !== -1 && av.indexOf('社会|61|—|') !== -1, 'T7-20 選んだテストの学年平均点（同じ学校・学年の平均）');
+    el(sb, 'averageHistoryList').children[1].click();
+    await tick(10);
+    check_(/未登録/.test(el(sb, 'averageHistoryMessage').textContent) && rows(el(sb, 'averageHistoryDetail')).length === 0, 'T7-21 平均が無いテストは「未登録」と表示');
+    check_(writes(sb).length === 0, 'T7-22 これまでの結果の表示では書込みを一切しない（S2の許可も使わない）');
+    const reads = sb.fetchState.calls.filter((c) => c.method === 'POST').map((c) => c.action).filter((a) => a !== 'ping');
+    check_(reads.every((a) => ['searchScoreEntryStudents', 'listAvailableTests', 'isAverageInputMember', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory'].indexOf(a) !== -1), 'T7-23 使うのは既存の読み取りactionだけ（getSchoolGradeAverage等の担当者用は使わない）');
+    check_(calls(sb, 'listGradeHistory').every((c) => c.payload.deviceKey === KEY_A), 'T7-24 教室端末では端末キーで取得');
+    sb.context.ScoreAppUi.backToTestsFromHistory();
+    check_(activeStep(sb) === 'tests', 'T7-25 「メニューに戻る」で総合メニュー');
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    check_(el(sb, 'historyPanelTests').hidden === false && el(sb, 'gradeHistoryList').children.length === 0, 'T7-26 開き直すとテスト結果タブから（前の内申点表示は残さない）');
+  }
+
+  // ---- T8: 空・失敗
+  {
+    const sb = loadSandbox(handlers({ listGradeHistory: () => ({ ok: true, history: [grade(2026, '中3', '仮評定', ALL3)] }), getScoreHistory: () => ({ ok: true, history: [] }) }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    await tick(8);
+    check_(/まだ登録された内申点はありません/.test(el(sb, 'gradeHistoryMessage').textContent), 'T8-1 正式な評定が無ければ空の案内（仮評定だけでも表示しない）');
+    sb.context.ScoreAppUi.showHistoryTab('averages');
+    check_(/まだ登録された結果はありません/.test(el(sb, 'averageHistoryMessage').textContent), 'T8-2 テスト結果が無ければ平均タブも空の案内');
+    sb.context.ScoreAppUi.backToTestsFromHistory();
+    check_(activeStep(sb) === 'tests', 'T8-3 空でもメニューへ戻れる');
+  }
+  {
+    const sb = loadSandbox(handlers({ listGradeHistory: () => ({ __networkError: true }) }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    await tick(12);
+    const msg = el(sb, 'gradeHistoryMessage').textContent;
+    check_(/通信エラー/.test(msg) && msg.indexOf('まだ登録') === -1 && el(sb, 'gradeHistoryList').children.length === 0, 'T8-4 取得失敗は「未登録」と言わない');
+  }
+
+  // ---- T9: 遅れて返った応答（生徒切替・タブ切替・二重タップ）を新しい画面に出さない
+  {
+    const dA = deferred();
+    let n = 0;
+    const sb = loadSandbox(handlers({ listGradeHistory: () => { n++; return n === 1 ? dA.promise : { ok: true, history: [] }; } }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    await tick(4);
+    sb.context.ScoreAppUi.backToTestsFromHistory();
+    sb.context.ScoreAppUi.backToSearch();
+    await pick(sb, 1);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    await tick(8);
+    dA.resolve({ ok: true, history: GRADE_HISTORY }); // 生徒Aの応答が後から届く
+    await tick(12);
+    const lg = calls(sb, 'listGradeHistory');
+    check_(lg.length === 2 && lg[0].payload.studentId === 'S9001' && lg[1].payload.studentId === 'S9002' && el(sb, 'historyStudentLabel').textContent === '合成生徒B さん', 'T9-2 （前提）生徒A→生徒Bの順に取得・表示中は生徒B');
+    check_(el(sb, 'gradeHistoryList').children.length === 0 && /まだ登録/.test(el(sb, 'gradeHistoryMessage').textContent), 'T9-3 生徒切替後に届いた前の生徒の内申点は表示しない');
+  }
+  {
+    const dG = deferred();
+    const sb = loadSandbox(handlers({ listGradeHistory: () => dG.promise }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    await tick(4);
+    sb.context.ScoreAppUi.showHistoryTab('averages');
+    dG.resolve({ ok: true, history: GRADE_HISTORY });
+    await tick(12);
+    check_(el(sb, 'gradeHistoryList').children.length === 0 && el(sb, 'historyPanelGrades').hidden === true, 'T9-4 タブ切替後に届いた内申点の応答は反映しない');
+  }
+  {
+    const d1 = deferred();
+    let n = 0;
+    const sb = loadSandbox(handlers({ getRelativeGrowth: (p) => { n++; return n === 1 ? d1.promise : { ok: true, relativeGrowth: RG_T1_NONE }; } }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('averages');
+    el(sb, 'averageHistoryList').children[0].click(); // T2（遅れる）
+    el(sb, 'averageHistoryList').children[1].click(); // すぐT1へ（二重タップ・切替）
+    await tick(10);
+    d1.resolve({ ok: true, relativeGrowth: RG_T2 });
+    await tick(12);
+    const t = flatten(el(sb, 'averageHistoryDetail'));
+    check_(t.indexOf('合成2学期中間') === -1 && /合成1学期期末の学年平均点は未登録/.test(el(sb, 'averageHistoryMessage').textContent), 'T9-5 後から選んだテストだけを表示（先に選んだテストの遅い応答は捨てる）');
+  }
+  {
+    const d = deferred();
+    const sb = loadSandbox(handlers({ submitStudentScore: () => d.promise }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0); await enterScore(sb);
+    sb.context.ScoreAppUi.submitScore();
+    await tick(4);
+    sb.context.ScoreAppUi.backToScore();
+    sb.context.ScoreAppUi.backToTests();
+    sb.context.ScoreAppUi.backToSearch();
+    await pick(sb, 1);
+    d.resolve({ ok: true, score: {}, feedback: [] });
+    await tick(12);
+    check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒B さん', 'T9-6 保存中に別の生徒へ切り替えたら、前の生徒の保存応答で完了画面に飛ばない');
+  }
+
+  // ---- T10: 共用端末で前の生徒の情報を残さない・保存しない
+  {
+    const sb = loadSandbox(handlers(), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('grades');
+    await tick(10);
+    check_(el(sb, 'gradeHistoryList').children.length > 0, 'T10-0 （前提）生徒Aの内申点を表示中');
+    sb.context.ScoreAppUi.resetAll();
+    check_(activeStep(sb) === 'search' && el(sb, 'gradeHistoryList').children.length === 0 && el(sb, 'averageHistoryDetail').children.length === 0 && el(sb, 'historyAverageComparisonTable').children.length === 0,
+      'T10-1 利用終了で内申点・学年平均点の表示も消す');
+    check_(sb.storageLog.filter((x) => x.indexOf('set:') === 0).length === 0, 'T10-2 生徒情報・成績をlocalStorageへ保存しない（端末キーの保持方式は変えない）');
+    check_(sb.consoleLog.every((m) => m.indexOf('dv1_') === -1), 'T10-3 端末キーをconsoleへ出さない');
+  }
+
+  // ---- T11: 表示helper（history-view.js）
+  {
+    const sb = loadSandbox(handlers(), { stored: KEY_A });
+    const HV = sb.context.ScoreHistoryView;
+    check_(HV.gradeTotal({ japanese: 3, social: 3, math: 3, science: 3, english: 0 }, HV.FIVE_GRADE_KEYS) === null, 'T11-1 評定0（不正値）は合計に入れない');
+    check_(HV.gradeTotal({ japanese: 5, social: 5, math: 5, science: 5, english: 5 }, HV.FIVE_GRADE_KEYS) === 25, 'T11-2 5教科合計は最大25');
+    check_(HV.formatNumber(80 - 12.400000000000006) === '67.6' && HV.formatNumber(0) === '0' && HV.formatNumber(null) === '—', 'T11-3 平均点の表示は浮動小数の誤差を出さない・0は0・未登録は—');
+    check_(HV.formatSigned(-0.001) === '±0' && HV.formatSigned(2) === '+2' && HV.formatSigned(-2.5) === '−2.5', 'T11-4 差の符号表示');
+    check_(HV.groupGradeRecords([grade(2026, '中2', '仮評定', ALL3), grade(2026, '高1', '前期', ALL3)]).length === 0, 'T11-5 仮評定・中学以外の学年はまとめない');
+    const r = HV.averageComparisonRows(HISTORY[1], { subjects: { english: fact(5) }, five_subject: fact(null) });
+    check_(r[2].label === '理科' && r[2].score === null && r[2].average === null, 'T11-6 本人点数が無い教科は平均を求めない（推測しない）');
+    const r2 = HV.averageComparisonRows({ english: null, math: 40 }, { subjects: { english: fact(7), math: fact(-2) }, five_subject: fact(3) });
+    check_(r2[0].average === null && r2[0].diff === null && r2[1].average === 42 && r2[5].average === null, 'T11-6b 差だけ返っても本人点数が無ければ平均・差を出さない（5教科合計も同じ）');
+    const hv = fs.readFileSync(path.join(PUBLIC_DIR, 'history-view.js'), 'utf8').replace(/\/\/.*$/gm, '');
+    check_(!/innerHTML|localStorage|sessionStorage|fetch\(|ScoreApi/.test(hv), 'T11-7 history-view.jsは通信・保存・innerHTMLを使わない（表示だけ）');
+  }
+
+  console.log('=== history_view_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');
+  process.exit(fail === 0 ? 0 : 1);
+})().catch((e) => { console.error(e); process.exit(1); });

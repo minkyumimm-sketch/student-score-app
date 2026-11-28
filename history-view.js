@@ -1,0 +1,193 @@
+// SCORE-HISTORY-VIEW-1: これまでの結果（テスト結果・内申点・学年平均点）の表示用helper。
+// 計算・整形・表の組み立てだけを持つ（通信・state・画面遷移はapp.jsの責務）。app.jsの肥大化を避けるため分離した。
+//
+// データの正本はすべて既存の認可済みAPIの応答で、ここでは新しい値を作らない:
+//   - 内申点: listGradeHistory（9教科評定。前期・後期だけを表示し、講師の進路指導用の「仮評定」は表示しない）
+//   - 学年平均点: getRelativeGrowth の current_gap（＝本人点数 − 同じ学校・学年・テストの学年平均点。学校・学年は
+//     サーバーが各テスト受験時点の登録内容から解決する）。学年平均点そのものは「本人点数 − current_gap」で求める。
+//     本人点数が無いテスト・平均が未登録の教科は比較できないため表示しない（推測で他の値を使わない）。
+//   - 都立入試の換算内申（65点満点など）はここでは扱わない（9教科評定の合計と混同させないため）。
+// 空欄（未登録）は0にしない。合計は必要な教科がすべてそろっているときだけ出す。
+// 表示文字列はすべてtextContentで入れる（innerHTMLに値を入れない）。
+
+(function () {
+  var TEST_SUBJECTS = [
+    { key: 'english', label: '英語' },
+    { key: 'math', label: '数学' },
+    { key: 'science', label: '理科' },
+    { key: 'social', label: '社会' },
+    { key: 'japanese', label: '国語' }
+  ];
+  // 並び順・keyはPrivate側GradeHistoryRepository.gsのGRADE_HISTORY_SUBJECT_FIELDS（app.jsのGRADE_SUBJECT_KEYS）と同じ。
+  var GRADE_SUBJECTS = [
+    { key: 'japanese', label: '国語' },
+    { key: 'social', label: '社会' },
+    { key: 'math', label: '数学' },
+    { key: 'science', label: '理科' },
+    { key: 'music', label: '音楽' },
+    { key: 'art', label: '美術' },
+    { key: 'pe', label: '保健体育' },
+    { key: 'tech_home', label: '技術・家庭' },
+    { key: 'english', label: '英語' }
+  ];
+  var FIVE_GRADE_KEYS = ['japanese', 'social', 'math', 'science', 'english'];
+  var NINE_GRADE_KEYS = GRADE_SUBJECTS.map(function (s) { return s.key; });
+  var OFFICIAL_TERMS = ['前期', '後期']; // 仮評定は表示しない
+  var GRADE_LEVELS = ['中1', '中2', '中3'];
+  var EMPTY = '—';
+
+  function isGradeValue(v) {
+    return typeof v === 'number' && isFinite(v) && Math.floor(v) === v && v >= 1 && v <= 5;
+  }
+
+  function isNumber(v) {
+    return typeof v === 'number' && isFinite(v);
+  }
+
+  // 指定教科がすべて登録済み（1〜5）のときだけ合計。1つでも未登録ならnull（0として足さない）。
+  function gradeTotal(subjects, keys) {
+    if (!subjects) return null;
+    var sum = 0;
+    for (var i = 0; i < keys.length; i++) {
+      var v = subjects[keys[i]];
+      if (!isGradeValue(v)) return null;
+      sum += v;
+    }
+    return sum;
+  }
+
+  // 前期・後期（中1〜中3）の正式な評定だけを、サーバーの並び（年度・学年の新しい順）のまま年度×学年ごとにまとめる。
+  function groupGradeRecords(records) {
+    var groups = [];
+    var byKey = {};
+    (records || []).forEach(function (r) {
+      if (!r || OFFICIAL_TERMS.indexOf(r.term) === -1 || GRADE_LEVELS.indexOf(r.grade) === -1) return;
+      var year = Number(r.year);
+      if (!isFinite(year)) return;
+      var key = year + '|' + r.grade;
+      if (!byKey[key]) {
+        byKey[key] = { year: year, grade: r.grade, first: null, second: null };
+        groups.push(byKey[key]);
+      }
+      if (r.term === '前期') byKey[key].first = r;
+      else byKey[key].second = r;
+    });
+    return groups;
+  }
+
+  function delta(a, b) {
+    return (isNumber(a) && isNumber(b)) ? b - a : null;
+  }
+
+  // 小数第2位で丸め、末尾の0を落とす（平均点は小数のことがある。浮動小数の誤差を表示に出さない）。
+  function formatNumber(n) {
+    if (!isNumber(n)) return EMPTY;
+    var r = Math.round(n * 100) / 100;
+    if (Math.abs(r) < 0.005) r = 0;
+    return String(r);
+  }
+
+  function formatSigned(n) {
+    if (!isNumber(n)) return '';
+    var r = Math.round(n * 100) / 100;
+    if (Math.abs(r) < 0.005) return '±0';
+    return (r > 0 ? '+' : '−') + String(Math.abs(r));
+  }
+
+  // 1つのテストについて「自分・学年平均点・差」を教科ごとに作る。entryはgetScoreHistoryの1件、
+  // relativeGrowthはgetRelativeGrowthのrelativeGrowth。比較できない教科はaverage/diffがnull。
+  function averageComparisonRows(entry, relativeGrowth) {
+    var rg = (relativeGrowth && typeof relativeGrowth === 'object') ? relativeGrowth : null;
+    function row(label, score, fact) {
+      var gap = (fact && fact.current_comparable === true && isNumber(fact.current_gap)) ? fact.current_gap : null;
+      var ok = isNumber(score) && gap !== null;
+      return { label: label, score: isNumber(score) ? score : null, average: ok ? score - gap : null, diff: ok ? gap : null };
+    }
+    var rows = TEST_SUBJECTS.map(function (s) {
+      return row(s.label, entry ? entry[s.key] : null, rg && rg.subjects ? rg.subjects[s.key] : null);
+    });
+    rows.push(row('5教科合計', entry ? entry.five_subject_total : null, rg ? rg.five_subject : null));
+    return rows;
+  }
+
+  function hasAnyAverage(rows) {
+    return (rows || []).some(function (r) { return r.average !== null; });
+  }
+
+  // ===== DOM組み立て（docはdocument。値はすべてtextContent） =====
+
+  function el(doc, tag, className, text) {
+    var e = doc.createElement(tag);
+    if (className) e.className = className;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+
+  function tableRow(doc, cells, rowClass) {
+    var r = el(doc, 'div', 'view-row' + (rowClass ? ' ' + rowClass : ''));
+    cells.forEach(function (c) { r.appendChild(el(doc, 'span', c.cls || '', c.text)); });
+    return r;
+  }
+
+  // テスト結果の詳細・学年平均点タブで使う表: 教科 / 自分 / 学年平均点 / 差
+  function buildAverageComparison(doc, rows) {
+    var box = el(doc, 'div', 'view-table');
+    box.appendChild(tableRow(doc, [{ text: '教科' }, { text: '自分' }, { text: '学年平均点' }, { text: '差' }], 'view-head'));
+    rows.forEach(function (r) {
+      box.appendChild(tableRow(doc, [
+        { text: r.label },
+        { text: r.score === null ? EMPTY : formatNumber(r.score) },
+        { text: r.average === null ? EMPTY : formatNumber(r.average) },
+        { text: r.diff === null ? '' : formatSigned(r.diff), cls: r.diff === null ? '' : (r.diff > 0 ? 'diff-up' : (r.diff < 0 ? 'diff-down' : '')) }
+      ], r.label === '5教科合計' ? 'view-total' : ''));
+    });
+    return box;
+  }
+
+  // 内申点タブ: 年度×学年ごとに 教科 / 前期 / 後期 / 増減
+  function buildGradeGroupCard(doc, group) {
+    var card = el(doc, 'div', 'view-card');
+    card.appendChild(el(doc, 'div', 'view-card-title', group.year + '年度 ' + group.grade));
+    var first = group.first ? group.first.subjects : null;
+    var second = group.second ? group.second.subjects : null;
+    var table = el(doc, 'div', 'view-table');
+    table.appendChild(tableRow(doc, [{ text: '教科' }, { text: group.first ? '前期' : '前期（未登録）' },
+      { text: group.second ? '後期' : '後期（未登録）' }, { text: '増減' }], 'view-head'));
+    function cell(v) { return isGradeValue(v) ? String(v) : EMPTY; }
+    GRADE_SUBJECTS.forEach(function (s) {
+      var a = first ? first[s.key] : null;
+      var b = second ? second[s.key] : null;
+      var d = (isGradeValue(a) && isGradeValue(b)) ? b - a : null;
+      table.appendChild(tableRow(doc, [{ text: s.label }, { text: cell(a) }, { text: cell(b) },
+        { text: d === null ? '' : formatSigned(d), cls: d === null ? '' : (d > 0 ? 'diff-up' : (d < 0 ? 'diff-down' : '')) }]));
+    });
+    [{ label: '5教科合計（25点満点）', keys: FIVE_GRADE_KEYS }, { label: '9教科合計（45点満点）', keys: NINE_GRADE_KEYS }].forEach(function (t) {
+      var a = gradeTotal(first, t.keys);
+      var b = gradeTotal(second, t.keys);
+      var d = delta(a, b);
+      table.appendChild(tableRow(doc, [{ text: t.label }, { text: a === null ? EMPTY : String(a) }, { text: b === null ? EMPTY : String(b) },
+        { text: d === null ? '' : formatSigned(d), cls: d === null ? '' : (d > 0 ? 'diff-up' : (d < 0 ? 'diff-down' : '')) }], 'view-total'));
+    });
+    card.appendChild(table);
+    var unconfirmed = [group.first, group.second].some(function (r) { return r && r.confirmationStatus === 'unconfirmed'; });
+    if (unconfirmed) card.appendChild(el(doc, 'div', 'hint', '先生の確認前の評定を含みます。'));
+    return card;
+  }
+
+  window.ScoreHistoryView = {
+    EMPTY: EMPTY,
+    TEST_SUBJECTS: TEST_SUBJECTS,
+    GRADE_SUBJECTS: GRADE_SUBJECTS,
+    isGradeValue: isGradeValue,
+    gradeTotal: gradeTotal,
+    groupGradeRecords: groupGradeRecords,
+    formatNumber: formatNumber,
+    formatSigned: formatSigned,
+    averageComparisonRows: averageComparisonRows,
+    hasAnyAverage: hasAnyAverage,
+    buildAverageComparison: buildAverageComparison,
+    buildGradeGroupCard: buildGradeGroupCard,
+    FIVE_GRADE_KEYS: FIVE_GRADE_KEYS,
+    NINE_GRADE_KEYS: NINE_GRADE_KEYS
+  };
+})();

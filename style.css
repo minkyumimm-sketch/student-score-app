@@ -231,3 +231,71 @@ select {
 .private-exam-card .big-button {
   margin-top: 12px;
 }
+
+/* SCORE-HISTORY-VIEW-1: 生徒メニューの見出し・これまでの結果の3区分（タブ）・表（390px幅でも横スクロールしない4列） */
+.menu-heading {
+  font-size: 16px;
+  font-weight: bold;
+  margin: 8px 0 4px;
+}
+.tab-bar {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+.tab-button {
+  flex: 1 1 0;
+  min-height: 48px;
+  padding: 8px 4px;
+  font-size: 16px;
+  border: 1px solid #2a6df4;
+  border-radius: 6px;
+  background: #fff;
+  color: #2a6df4;
+}
+.tab-button.active {
+  background: #2a6df4;
+  color: #fff;
+  font-weight: bold;
+}
+.view-card {
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 14px;
+}
+.view-card-title {
+  font-weight: bold;
+  margin: 6px 0 8px;
+}
+.view-table {
+  width: 100%;
+  font-size: 15px;
+}
+.view-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 4px;
+  padding: 7px 0;
+  border-bottom: 1px solid #eee;
+  align-items: center;
+}
+.view-row span {
+  overflow-wrap: anywhere;
+}
+.view-row span:not(:first-child) {
+  text-align: right;
+}
+.view-head {
+  font-size: 13px;
+  color: #666;
+}
+.view-total {
+  font-weight: bold;
+}
+.diff-up {
+  color: #137333;
+}
+.diff-down {
+  color: #b3261e;
+}

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>点数入力</title>
+<title>成績・進路管理</title>
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<h1>点数入力</h1>
+<h1>成績・進路管理</h1>
 
 <!-- SCORE-API-DEVICE-ACCESS-S1: the app works only on a classroom device a teacher registered (once per tablet).
      Until then the name search, scores and grades are not shown. The per-student private exam link (#pe=...) works
@@ -36,6 +36,8 @@
 
 <div id="step-tests" class="step">
   <div class="selected-label" id="testsStudentLabel"></div>
+  <!-- SCORE-HISTORY-VIEW-1: この画面が生徒ごとの総合メニュー。保存が終わるとここへ戻る。 -->
+  <div class="menu-heading">点数・順位を入力</div>
   <div class="hint">受けたテストを選んでください。</div>
   <div id="testsMessage" class="message"></div>
   <div id="testList" class="tap-list"></div>
@@ -50,7 +52,7 @@
   <button id="showGradeInputBtn" class="big-button secondary" onclick="ScoreAppUi.showGradeInput()">内申点（9教科評定）を入力する</button>
   <!-- EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日の入力（中3のみ。app.jsが学年でhiddenを切り替え、server側でも中3を確認する）。 -->
   <button id="showPrivateExamsBtn" class="big-button secondary" hidden onclick="ScoreAppUi.showPrivateExams()">私立受験校・受験日を入力する</button>
-  <button id="backToSearchBtn" class="big-button secondary" onclick="ScoreAppUi.backToSearch()">生徒選択に戻る</button>
+  <button id="backToSearchBtn" class="big-button secondary" onclick="ScoreAppUi.backToSearch()">利用終了・生徒切替</button>
 </div>
 
 <!-- Phase 2D STEP 3: これまでの結果（履歴一覧）。通常点数入力(step-tests〜step-done)・
@@ -58,10 +60,29 @@
      （Phase 2D STEP 1/2確定仕様どおり、氏名検索→生徒選択という既存境界のまま）。 -->
 <div id="step-score-history" class="step">
   <div class="selected-label" id="historyStudentLabel"></div>
-  <div class="hint">見たいテストを選んでください。</div>
-  <div id="historyMessage" class="message"></div>
-  <div id="historyList" class="tap-list"></div>
-  <button class="big-button secondary" onclick="ScoreAppUi.backToTestsFromHistory()">戻る</button>
+  <!-- SCORE-HISTORY-VIEW-1: テスト結果・内申点・学年平均点の3区分（表示のみ。値はすべて既存APIの応答）。 -->
+  <div class="tab-bar">
+    <button id="historyTabTests" class="tab-button active" onclick="ScoreAppUi.showHistoryTab('tests')">テスト結果</button>
+    <button id="historyTabGrades" class="tab-button" onclick="ScoreAppUi.showHistoryTab('grades')">内申点</button>
+    <button id="historyTabAverages" class="tab-button" onclick="ScoreAppUi.showHistoryTab('averages')">学年平均点</button>
+  </div>
+  <div id="historyPanelTests">
+    <div class="hint">見たいテストを選んでください。</div>
+    <div id="historyMessage" class="message"></div>
+    <div id="historyList" class="tap-list"></div>
+  </div>
+  <div id="historyPanelGrades" hidden>
+    <div class="hint">登録されている内申点（9教科の評定）です。空欄の教科は「—」で表示します。</div>
+    <div id="gradeHistoryMessage" class="message"></div>
+    <div id="gradeHistoryList"></div>
+  </div>
+  <div id="historyPanelAverages" hidden>
+    <div class="hint">自分の点数が登録されているテストについて、同じ学校・学年の学年平均点を表示します。テストを選んでください。</div>
+    <div id="averageHistoryMessage" class="message"></div>
+    <div id="averageHistoryList" class="tap-list"></div>
+    <div id="averageHistoryDetail"></div>
+  </div>
+  <button class="big-button secondary" onclick="ScoreAppUi.backToTestsFromHistory()">メニューに戻る</button>
 </div>
 
 <!-- Phase 2D STEP 3: 結果詳細。基本点数は履歴一覧のデータをそのまま表示し（追加API不要）、
@@ -74,6 +95,11 @@
   <div class="summary-row"><span>社会</span><span id="hd_social"></span></div>
   <div class="summary-row"><span>国語</span><span id="hd_japanese"></span></div>
   <div class="summary-row"><span><strong>5教科合計</strong></span><span id="hd_total"></span></div>
+  <!-- SCORE-HISTORY-VIEW-1: 学年平均点との比較（自分・学年平均点・差）。比較できる教科が無ければ非表示。 -->
+  <div id="historyAverageComparison" hidden>
+    <div class="relative-growth-heading">学年平均点との比較</div>
+    <div id="historyAverageComparisonTable"></div>
+  </div>
   <!-- Phase 2A: 自己成長フィードバック（renderDoneFeedback_と同じ共通helperで描画、ロジック複製なし）。 -->
   <div id="historyFeedback" class="feedback-list"></div>
   <!-- Phase 2C: 学年平均との相対成長（renderDoneRelativeGrowth_と同じ共通helperで描画、ロジック複製なし）。 -->
@@ -134,7 +160,8 @@
 <div id="step-avg-done" class="step">
   <div class="message success">学年平均を登録しました。</div>
   <div class="summary-row"><span>テスト</span><span id="avgDoneTest"></span></div>
-  <button class="big-button" onclick="ScoreAppUi.resetAll()">戻る</button>
+  <button class="big-button" onclick="ScoreAppUi.backToStudentMenu()">メニューに戻る</button>
+  <button class="big-button secondary done-exit-btn" id="avgDoneExitBtn" onclick="ScoreAppUi.resetAll()">利用終了・生徒切替</button>
 </div>
 
 <!-- STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 内申点（9教科評定）入力。既存の点数登録(step-tests〜
@@ -209,7 +236,8 @@
   <div class="summary-row"><span>学年</span><span id="gdone_gradeLevel"></span></div>
   <div class="summary-row"><span>学期</span><span id="gdone_term"></span></div>
   <div id="gradeDoneResult"></div>
-  <button class="big-button" onclick="ScoreAppUi.resetAll()">戻る</button>
+  <button class="big-button" onclick="ScoreAppUi.backToStudentMenu()">メニューに戻る</button>
+  <button class="big-button secondary done-exit-btn" id="gradeDoneExitBtn" onclick="ScoreAppUi.resetAll()">利用終了・生徒切替</button>
 </div>
 
 <!-- EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日。講師の受験・志望校管理（私立併願）と同じデータを読み書きする。
@@ -283,12 +311,14 @@
   </div>
   <div class="summary-row"><span>生徒</span><span id="doneStudent"></span></div>
   <div class="summary-row"><span>テスト</span><span id="doneTest"></span></div>
-  <button class="big-button" onclick="ScoreAppUi.resetAll()">戻る</button>
+  <button class="big-button" onclick="ScoreAppUi.backToStudentMenu()">メニューに戻る</button>
+  <button class="big-button secondary done-exit-btn" id="doneExitBtn" onclick="ScoreAppUi.resetAll()">利用終了・生徒切替</button>
 </div>
 
 <script src="config.js"></script>
 <script src="device-auth.js"></script>
 <script src="api.js"></script>
+<script src="history-view.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
