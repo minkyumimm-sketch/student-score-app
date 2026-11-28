@@ -169,9 +169,9 @@ function grade(year, gradeLevel, term, subjects, status) {
   const s = Object.assign({ japanese: null, social: null, math: null, science: null, music: null, art: null, pe: null, tech_home: null, english: null }, subjects);
   return { studentId: 'S9001', year, grade: gradeLevel, term, subjects: s, confirmationStatus: status || 'confirmed', revision: 1, updatedAt: '2026-10-01T00:00:00.000Z', sonNaishin: null, kansanNaishin: null, referenceScore300: null };
 }
-// SCORE-SCHOOL-AVERAGE-VIEW: registered averages from listStudentSchoolAverages (synthetic). T5 has no own score.
+// SCORE-SCHOOL-AVERAGE-VIEW: registered averages from listStudentSchoolAverages (synthetic). 2026-11-29: the server lists
+// only tests with the student's own score (the former unscored T5 entry was removed from this fixture).
 const SCHOOL_AVERAGES = [
-  { test_id: 'T5', test_name: '合成2学期期末', has_own_score: false, status: 'OK', average: { english: 62.345, math: 48.25, science: 0, social: 51, japanese: 60, five_subject_total: 221.595 } },
   { test_id: 'T2', test_name: '合成2学期中間', has_own_score: true, status: 'OK', average: { english: 67.6, math: 50.5, science: 55, social: null, japanese: 73, five_subject_total: null } },
   { test_id: 'T1', test_name: '合成1学期期末', has_own_score: true, status: 'NOT_REGISTERED', average: null },
   { test_id: 'T0', test_name: '合成前年度テスト', has_own_score: true, status: 'UNRESOLVED', average: null }
@@ -195,7 +195,7 @@ function handlers(extra) {
     getScoreFeedback: () => ({ ok: true, feedback: [] }),
     getRelativeGrowth: (p) => ({ ok: true, relativeGrowth: p.testId === 'T2' ? RG_T2 : RG_T1_NONE }),
     listGradeHistory: () => ({ ok: true, history: GRADE_HISTORY }),
-    listStudentSchoolAverages: () => ({ ok: true, currentContextResolved: true, tests: SCHOOL_AVERAGES }),
+    listStudentSchoolAverages: () => ({ ok: true, tests: SCHOOL_AVERAGES }),
     getGradeHistory: () => ({ ok: true, record: null }),
     saveGradeHistory: () => ({ ok: true, record: grade(2026, '中2', '後期', ALL3) }),
     listAverageInputTests: () => ({ ok: true, tests: [{ testId: 'T3', testName: '合成期末' }] }),

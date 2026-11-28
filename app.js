@@ -944,15 +944,13 @@
     });
   }
 
-  // 学年平均点（SCORE-SCHOOL-AVERAGE-VIEW）。本人の点数が未登録のテストも含め、登録済みの学年平均点をサーバー
-  // （listStudentSchoolAverages）から読む。どの学校・学年の平均かはサーバーが決める（点数のあるテストは受験時点、
-  // 点数のない今年度のテストは現在の所属。過去の所属が分からないものは出さない・「対象を確認できません」）。
-  // 本人の点数がある場合だけ差を出す（無ければ「—」）。
+  // 学年平均点（SCORE-SCHOOL-AVERAGE-VIEW）。本人の点数が登録済みのテストだけ、登録済みの学年平均点をサーバー
+  // （listStudentSchoolAverages）から読む（2026-11-29: 点数未登録のテストは一覧に出さない）。どの学校・学年の平均かは
+  // サーバーが点数の記録（受験時点の学校・学年）で決める。差は本人点と平均の両方がある教科だけ（未入力は「—」、0にしない）。
   var schoolAverageItems_ = [];
   // SCORE-SCHOOL-AVERAGE-VIEW: which record the server used to confirm the school / grade at the time of the test.
   var SCHOOL_AVERAGE_BASIS_TEXT_ = {
-    SCORE_SNAPSHOT: '（学校・学年は、この点数を登録したときの記録で確認しました）',
-    STUDENT_RECORD_UNCHANGED: '（学校・学年は、テストの後に変更のない生徒情報で確認しました）'
+    SCORE_SNAPSHOT: '（学校・学年は、この点数を登録したときの記録で確認しました）'
   };
 
   function renderAverageHistoryList_() {
@@ -972,18 +970,16 @@
         return;
       }
       schoolAverageItems_ = result.tests;
-      var note = result.currentContextResolved === false
-        ? '現在の学校・学年を確認できないため、まだ点数を入力していないテストの平均は表示できません。先生に伝えてください。' : '';
       if (!result.tests.length) {
-        showMessage('averageHistoryMessage', '', note || 'まだ登録された学年平均点はありません。');
+        showMessage('averageHistoryMessage', '', 'まだ表示できる学年平均点はありません（点数を登録したテストだけ表示します）。');
         return;
       }
-      showMessage('averageHistoryMessage', note ? 'info' : '', note);
+      showMessage('averageHistoryMessage', '', '');
       result.tests.forEach(function (item) {
         var row = document.createElement('div');
         row.className = 'tap-item';
         var suffix = item.status === 'OK' ? '' : (item.status === 'UNRESOLVED' ? '（対象を確認できません）' : '（未登録）');
-        row.textContent = item.test_name + suffix + (item.has_own_score ? '' : '・点数未入力');
+        row.textContent = item.test_name + suffix;
         row.onclick = function () { selectAverageHistoryEntry_(item); };
         list.appendChild(row);
       });
@@ -1013,9 +1009,8 @@
     detail.appendChild(HV.buildAverageComparison(document, HV.registeredAverageRows(own, item.average)));
     var note = document.createElement('div');
     note.className = 'hint';
-    note.textContent = (own
-      ? '学年平均点は、そのテストを受けたときの学校・学年の平均です。平均が未登録の教科は「—」です。'
-      : 'まだ点数を入力していないため、自分の点数と差は「—」です。') + (SCHOOL_AVERAGE_BASIS_TEXT_[item.basis] || '');
+    note.textContent = '学年平均点は、そのテストを受けたときの学校・学年の平均です。点数・平均が未登録の教科は「—」です。' +
+      (SCHOOL_AVERAGE_BASIS_TEXT_[item.basis] || '');
     detail.appendChild(note);
   }
 

@@ -167,12 +167,14 @@ function grade(year, gradeLevel, term, subjects, status) {
   const s = Object.assign({ japanese: null, social: null, math: null, science: null, music: null, art: null, pe: null, tech_home: null, english: null }, subjects);
   return { studentId: 'S9001', year, grade: gradeLevel, term, subjects: s, confirmationStatus: status || 'confirmed', revision: 1, updatedAt: '2026-10-01T00:00:00.000Z', sonNaishin: null, kansanNaishin: null, referenceScore300: null };
 }
-// SCORE-SCHOOL-AVERAGE-VIEW: registered averages from listStudentSchoolAverages (synthetic). T5 has no own score.
+// SCORE-SCHOOL-AVERAGE-VIEW: registered averages from listStudentSchoolAverages (synthetic). 2026-11-29: the server lists
+// only tests with the student's own score, so the former unscored T5 (STUDENT_RECORD_UNCHANGED) is gone; T1 (own score
+// partially entered: science missing) now has an average instead, and T8 is the NOT_REGISTERED case.
 const SCHOOL_AVERAGES = [
-  { test_id: 'T5', test_name: '合成2学期期末', has_own_score: false, status: 'OK', basis: 'STUDENT_RECORD_UNCHANGED', average: { english: 62.345, math: 48.25, science: 0, social: 51, japanese: 60, five_subject_total: 221.595 } },
   { test_id: 'T2', test_name: '合成2学期中間', has_own_score: true, status: 'OK', basis: 'SCORE_SNAPSHOT', average: { english: 67.6, math: 50.5, science: 55, social: null, japanese: 73, five_subject_total: null } },
-  { test_id: 'T1', test_name: '合成1学期期末', has_own_score: true, status: 'NOT_REGISTERED', average: null },
-  { test_id: 'T0', test_name: '合成前年度テスト', has_own_score: true, status: 'UNRESOLVED', average: null }
+  { test_id: 'T1', test_name: '合成1学期期末', has_own_score: true, status: 'OK', basis: 'SCORE_SNAPSHOT', average: { english: 62.345, math: 48.25, science: 0, social: 51, japanese: 60, five_subject_total: 221.595 } },
+  { test_id: 'T8', test_name: '合成1学期中間', has_own_score: true, status: 'NOT_REGISTERED', basis: 'SCORE_SNAPSHOT', average: null },
+  { test_id: 'T0', test_name: '合成前年度テスト', has_own_score: true, status: 'UNRESOLVED', basis: null, average: null }
 ];
 const ALL3 = { japanese: 3, social: 3, math: 3, science: 3, music: 3, art: 3, pe: 3, tech_home: 3, english: 3 };
 const GRADE_HISTORY = [
@@ -193,7 +195,7 @@ function handlers(extra) {
     getScoreFeedback: () => ({ ok: true, feedback: [] }),
     getRelativeGrowth: (p) => ({ ok: true, relativeGrowth: p.testId === 'T2' ? RG_T2 : RG_T1_NONE }),
     listGradeHistory: () => ({ ok: true, history: GRADE_HISTORY }),
-    listStudentSchoolAverages: () => ({ ok: true, currentContextResolved: true, tests: SCHOOL_AVERAGES }),
+    listStudentSchoolAverages: () => ({ ok: true, tests: SCHOOL_AVERAGES }),
     getGradeHistory: () => ({ ok: true, record: null }),
     saveGradeHistory: () => ({ ok: true, record: grade(2026, '中2', '後期', ALL3) }),
     listAverageInputTests: () => ({ ok: true, tests: [{ testId: 'T3', testName: '合成期末' }] }),
@@ -420,19 +422,22 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     sb.context.ScoreAppUi.showHistoryTab('averages');
     await tick(10);
     const avItems = el(sb, 'averageHistoryList').children.map((c) => c.textContent);
-    check_(avItems.length === 4 && el(sb, 'historyPanelAverages').hidden === false && avItems[0] === '合成2学期期末・点数未入力', 'T7-19 学年平均点タブ: 自分の点数が未登録のテストも一覧に出す（サーバーの一覧）');
+    // 2026-11-29: unscored tests are no longer listed (T7-19 / T7-20b / T7-20c rewritten for the partially entered T1).
+    check_(avItems.length === 4 && el(sb, 'historyPanelAverages').hidden === false && avItems[0] === '合成2学期中間' && avItems.every((t) => t.indexOf('点数未入力') === -1),
+      'T7-19 学年平均点タブ: サーバーの一覧（本人の点数があるテストだけ）をそのまま出す・「点数未入力」の表示は無い');
     const lsa = calls(sb, 'listStudentSchoolAverages');
     check_(lsa.length === 1 && lsa[0].payload.studentId === 'S9001' && !('deviceKey' in lsa[0].payload), 'T7-19b 平均の一覧は選んだ生徒のIDで1回だけ取得（端末キーなし）');
-    el(sb, 'averageHistoryList').children[1].click();
+    el(sb, 'averageHistoryList').children[0].click();
     const av = rows(el(sb, 'averageHistoryDetail'));
     check_(av.indexOf('英語|80|67.6|+12.4') !== -1 && av.indexOf('数学|0|50.5|−50.5') !== -1 && av.indexOf('社会|61|—|') !== -1 && av.indexOf('5教科合計|266|—|') !== -1, 'T7-20 点数のあるテスト: 自分・学年平均点・差（得点済みの比較表示と同じ値）');
-    el(sb, 'averageHistoryList').children[0].click();
+    el(sb, 'averageHistoryList').children[1].click();
     const av0 = rows(el(sb, 'averageHistoryDetail'));
-    check_(av0.indexOf('英語|—|62.345|') !== -1 && av0.indexOf('理科|—|0|') !== -1 && av0.indexOf('5教科合計|—|221.595|') !== -1 && /まだ点数を入力していない/.test(flatten(el(sb, 'averageHistoryDetail'))),
-      'T7-20b 点数未入力のテストも平均を単独で表示（登録精度のまま・0は有効値・差は「—」）');
-    check_(/テストの後に変更のない生徒情報で確認/.test(flatten(el(sb, 'averageHistoryDetail'))), 'T7-20c どの記録で当時の学校・学年を確認したかを表示（サーバーのbasis）');
+    check_(av0.indexOf('英語|60|62.345|−2.345') !== -1 && av0.indexOf('理科|—|0|') !== -1 && av0.indexOf('数学|50|48.25|+1.75') !== -1 && av0.indexOf('5教科合計|—|221.595|') !== -1,
+      'T7-20b 部分入力のテスト: 入力済み教科だけ差を出す・未入力の理科は「—」（0にしない）・本人の合計は全教科がそろうときだけ・平均0は有効値');
+    check_(/この点数を登録したときの記録で確認/.test(flatten(el(sb, 'averageHistoryDetail'))) && !/変更のない生徒情報|まだ点数を入力していない/.test(flatten(el(sb, 'averageHistoryDetail'))),
+      'T7-20c 判断根拠は点数登録時の記録だけ（廃止した根拠・未入力向けの文言は出さない）');
     el(sb, 'averageHistoryList').children[2].click();
-    check_(/合成1学期期末の学年平均点は未登録/.test(el(sb, 'averageHistoryMessage').textContent) && rows(el(sb, 'averageHistoryDetail')).length === 0, 'T7-21 平均が無いテストは「未登録」と表示');
+    check_(/合成1学期中間の学年平均点は未登録/.test(el(sb, 'averageHistoryMessage').textContent) && rows(el(sb, 'averageHistoryDetail')).length === 0, 'T7-21 平均が無いテストは「未登録」と表示');
     el(sb, 'averageHistoryList').children[3].click();
     check_(/対象の学校・学年を確認できません/.test(el(sb, 'averageHistoryMessage').textContent) && rows(el(sb, 'averageHistoryDetail')).length === 0, 'T7-21b 所属が確定できないテストは「対象を確認できません」');
     check_(writes(sb).length === 0, 'T7-22 これまでの結果の表示では書込みを一切しない（S2の許可も使わない）');
@@ -448,7 +453,7 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
 
   // ---- T8: 空・失敗
   {
-    const sb = loadSandbox(handlers({ listGradeHistory: () => ({ ok: true, history: [grade(2026, '中3', '仮評定', ALL3)] }), getScoreHistory: () => ({ ok: true, history: [] }), listStudentSchoolAverages: () => ({ ok: true, currentContextResolved: true, tests: [] }) }), { stored: KEY_A });
+    const sb = loadSandbox(handlers({ listGradeHistory: () => ({ ok: true, history: [grade(2026, '中3', '仮評定', ALL3)] }), getScoreHistory: () => ({ ok: true, history: [] }), listStudentSchoolAverages: () => ({ ok: true, tests: [] }) }), { stored: KEY_A });
     await tick(6); await pick(sb, 0);
     sb.context.ScoreAppUi.showScoreHistory();
     await tick(8);
@@ -457,7 +462,7 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(/まだ登録された内申点はありません/.test(el(sb, 'gradeHistoryMessage').textContent), 'T8-1 正式な評定が無ければ空の案内（仮評定だけでも表示しない）');
     sb.context.ScoreAppUi.showHistoryTab('averages');
     await tick(8);
-    check_(/まだ登録された学年平均点はありません/.test(el(sb, 'averageHistoryMessage').textContent), 'T8-2 登録された平均が無ければ空の案内');
+    check_(/まだ表示できる学年平均点はありません（点数を登録したテストだけ表示します）/.test(el(sb, 'averageHistoryMessage').textContent), 'T8-2 登録された平均が無ければ空の案内');
     sb.context.ScoreAppUi.backToTestsFromHistory();
     check_(activeStep(sb) === 'tests', 'T8-3 空でもメニューへ戻れる');
   }
@@ -470,6 +475,17 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     await tick(12);
     const msg = el(sb, 'gradeHistoryMessage').textContent;
     check_(/通信エラー/.test(msg) && msg.indexOf('まだ登録') === -1 && el(sb, 'gradeHistoryList').children.length === 0, 'T8-4 取得失敗は「未登録」と言わない');
+  }
+  {
+    // 2026-11-29: the averages tab also tells a communication failure apart from "no average registered".
+    const sb = loadSandbox(handlers({ listStudentSchoolAverages: () => ({ __networkError: true }) }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    sb.context.ScoreAppUi.showHistoryTab('averages');
+    await tick(12);
+    const msg = el(sb, 'averageHistoryMessage').textContent;
+    check_(/通信エラー/.test(msg) && !/未登録|まだ表示できる/.test(msg) && el(sb, 'averageHistoryList').children.length === 0, 'T8-5 学年平均点の取得失敗は「未登録」「表示できる平均なし」と言わない');
   }
 
   // ---- T9: 遅れて返った応答（生徒切替・タブ切替・二重タップ）を新しい画面に出さない
@@ -511,7 +527,7 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
   {
     const d1 = deferred();
     let n = 0;
-    const sb = loadSandbox(handlers({ listStudentSchoolAverages: () => { n++; return n === 1 ? d1.promise : { ok: true, currentContextResolved: true, tests: [] }; } }), { stored: KEY_A });
+    const sb = loadSandbox(handlers({ listStudentSchoolAverages: () => { n++; return n === 1 ? d1.promise : { ok: true, tests: [] }; } }), { stored: KEY_A });
     await tick(6); await pick(sb, 0);
     sb.context.ScoreAppUi.showScoreHistory();
     await tick(8);
@@ -524,9 +540,9 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     await tick(8);
     sb.context.ScoreAppUi.showHistoryTab('averages'); // 2回目（生徒B・0件）
     await tick(8);
-    d1.resolve({ ok: true, currentContextResolved: true, tests: SCHOOL_AVERAGES });
+    d1.resolve({ ok: true, tests: SCHOOL_AVERAGES });
     await tick(12);
-    check_(el(sb, 'averageHistoryList').children.length === 0 && /まだ登録された学年平均点はありません/.test(el(sb, 'averageHistoryMessage').textContent),
+    check_(el(sb, 'averageHistoryList').children.length === 0 && /まだ表示できる学年平均点はありません（点数を登録したテストだけ表示します）/.test(el(sb, 'averageHistoryMessage').textContent),
       'T9-5 生徒切替後に届いた前の生徒の平均一覧は表示しない');
   }
   {
@@ -538,7 +554,7 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     sb.context.ScoreAppUi.showHistoryTab('averages');
     await tick(4);
     sb.context.ScoreAppUi.showHistoryTab('grades');
-    d1.resolve({ ok: true, currentContextResolved: true, tests: SCHOOL_AVERAGES });
+    d1.resolve({ ok: true, tests: SCHOOL_AVERAGES });
     await tick(12);
     check_(el(sb, 'averageHistoryList').children.length === 0 && el(sb, 'historyPanelAverages').hidden === true, 'T9-5b タブ切替後に届いた平均一覧は反映しない');
   }
