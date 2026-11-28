@@ -169,8 +169,8 @@ function grade(year, gradeLevel, term, subjects, status) {
 }
 // SCORE-SCHOOL-AVERAGE-VIEW: registered averages from listStudentSchoolAverages (synthetic). T5 has no own score.
 const SCHOOL_AVERAGES = [
-  { test_id: 'T5', test_name: '合成2学期期末', has_own_score: false, status: 'OK', average: { english: 62.345, math: 48.25, science: 0, social: 51, japanese: 60, five_subject_total: 221.595 } },
-  { test_id: 'T2', test_name: '合成2学期中間', has_own_score: true, status: 'OK', average: { english: 67.6, math: 50.5, science: 55, social: null, japanese: 73, five_subject_total: null } },
+  { test_id: 'T5', test_name: '合成2学期期末', has_own_score: false, status: 'OK', basis: 'STUDENT_RECORD_UNCHANGED', average: { english: 62.345, math: 48.25, science: 0, social: 51, japanese: 60, five_subject_total: 221.595 } },
+  { test_id: 'T2', test_name: '合成2学期中間', has_own_score: true, status: 'OK', basis: 'SCORE_SNAPSHOT', average: { english: 67.6, math: 50.5, science: 55, social: null, japanese: 73, five_subject_total: null } },
   { test_id: 'T1', test_name: '合成1学期期末', has_own_score: true, status: 'NOT_REGISTERED', average: null },
   { test_id: 'T0', test_name: '合成前年度テスト', has_own_score: true, status: 'UNRESOLVED', average: null }
 ];
@@ -430,6 +430,7 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     const av0 = rows(el(sb, 'averageHistoryDetail'));
     check_(av0.indexOf('英語|—|62.345|') !== -1 && av0.indexOf('理科|—|0|') !== -1 && av0.indexOf('5教科合計|—|221.595|') !== -1 && /まだ点数を入力していない/.test(flatten(el(sb, 'averageHistoryDetail'))),
       'T7-20b 点数未入力のテストも平均を単独で表示（登録精度のまま・0は有効値・差は「—」）');
+    check_(/テストの後に変更のない生徒情報で確認/.test(flatten(el(sb, 'averageHistoryDetail'))), 'T7-20c どの記録で当時の学校・学年を確認したかを表示（サーバーのbasis）');
     el(sb, 'averageHistoryList').children[2].click();
     check_(/合成1学期期末の学年平均点は未登録/.test(el(sb, 'averageHistoryMessage').textContent) && rows(el(sb, 'averageHistoryDetail')).length === 0, 'T7-21 平均が無いテストは「未登録」と表示');
     el(sb, 'averageHistoryList').children[3].click();

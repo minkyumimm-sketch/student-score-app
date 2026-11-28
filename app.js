@@ -65,7 +65,7 @@
   // 保存もこれまで通り行わない。reload時は最初からやり直し）。
   var state = {
     currentStep: 'search',
-    selectedStudent: null, // {studentId, displayName, grade, hasBirthDate}
+    selectedStudent: null, // {studentId, displayName, grade}
     availableTests: [],
     selectedTest: null, // {testId, testName}
     pendingSubjects: null, // 確認画面へ渡す直前に確定した5教科の入力値
@@ -949,6 +949,12 @@
   // 点数のない今年度のテストは現在の所属。過去の所属が分からないものは出さない・「対象を確認できません」）。
   // 本人の点数がある場合だけ差を出す（無ければ「—」）。
   var schoolAverageItems_ = [];
+  // SCORE-SCHOOL-AVERAGE-VIEW: which record the server used to confirm the school / grade at the time of the test.
+  var SCHOOL_AVERAGE_BASIS_TEXT_ = {
+    SCORE_SNAPSHOT: '（学校・学年は、この点数を登録したときの記録で確認しました）',
+    STUDENT_RECORD_UNCHANGED: '（学校・学年は、テストの後に変更のない生徒情報で確認しました）',
+    EARLIER_SCORE_SAME_SCHOOL: '（学校・学年は、それより前のテストの記録で確認しました）'
+  };
 
   function renderAverageHistoryList_() {
     var list = document.getElementById('averageHistoryList');
@@ -1008,9 +1014,9 @@
     detail.appendChild(HV.buildAverageComparison(document, HV.registeredAverageRows(own, item.average)));
     var note = document.createElement('div');
     note.className = 'hint';
-    note.textContent = own
+    note.textContent = (own
       ? '学年平均点は、そのテストを受けたときの学校・学年の平均です。平均が未登録の教科は「—」です。'
-      : 'まだ点数を入力していないため、自分の点数と差は「—」です。';
+      : 'まだ点数を入力していないため、自分の点数と差は「—」です。') + (SCHOOL_AVERAGE_BASIS_TEXT_[item.basis] || '');
     detail.appendChild(note);
   }
 
