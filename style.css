@@ -299,3 +299,17 @@ select {
 .diff-down {
   color: #b3261e;
 }
+/* SCORE-HISTORY-VIEW-1: 共用端末の完了画面で「利用終了・生徒切替」を見落とさないための案内 */
+.exit-hint {
+  margin-top: 18px;
+  padding: 8px 10px;
+  font-size: 14px;
+  background: #fff4e5;
+  border: 1px solid #f0c27b;
+  border-radius: 6px;
+  color: #6b4400;
+}
+.done-exit-btn {
+  margin-top: 8px;
+  border: 2px solid #999;
+}

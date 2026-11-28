@@ -596,7 +596,7 @@
     });
     RANK_FIELDS.forEach(function (f) { var e = document.getElementById(f.id); if (e) e.value = ''; });
     var homeMode = isHomeMode_();
-    ['doneExitBtn', 'avgDoneExitBtn', 'gradeDoneExitBtn'].forEach(function (id) {
+    ['doneExitBtn', 'avgDoneExitBtn', 'gradeDoneExitBtn', 'doneExitHint', 'avgDoneExitHint', 'gradeDoneExitHint'].forEach(function (id) {
       var b = document.getElementById(id);
       if (b) b.hidden = homeMode;
     });
@@ -748,13 +748,19 @@
     showMessage('historyMessage', 'info', '読み込み中…');
     document.getElementById('historyList').innerHTML = '';
     var studentId = state.selectedStudent.studentId;
+    // SCORE-HISTORY-VIEW-1: 取得中・取得失敗は、いま表示しているメニュー画面にも出す（以前は非表示の履歴画面にだけ出ていた）。
+    if (document.getElementById('testsMessage')) showMessage('testsMessage', 'info', '結果を読み込み中…');
     ScoreApi.read('getScoreHistory', { studentId: studentId }).then(function (result) {
       // 取得結果が返ってくる前に生徒が切り替わっていたら、古い結果を反映しない。
       if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
       if (!result.ok) {
         showMessage('historyMessage', '', result.error);
+        if (document.getElementById('testsMessage')) {
+          showMessage('testsMessage', '', result.error + '\n結果を読み込めませんでした。もう一度「これまでの結果を見る」を押してください。');
+        }
         return;
       }
+      if (document.getElementById('testsMessage')) showMessage('testsMessage', '', '');
       showMessage('historyMessage', '', '');
       // APIが返した順序をそのまま使う（Public側で独自ソートしない、入塾前点数も
       // 特別扱いせず通常の履歴項目としてそのまま並べる）。

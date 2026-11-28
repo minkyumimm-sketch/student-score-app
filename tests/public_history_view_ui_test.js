@@ -542,7 +542,7 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(HV.gradeTotal({ japanese: 3, social: 3, math: 3, science: 3, english: 0 }, HV.FIVE_GRADE_KEYS) === null, 'T11-1 評定0（不正値）は合計に入れない');
     check_(HV.gradeTotal({ japanese: 5, social: 5, math: 5, science: 5, english: 5 }, HV.FIVE_GRADE_KEYS) === 25, 'T11-2 5教科合計は最大25');
     check_(HV.formatNumber(80 - 12.400000000000006) === '67.6' && HV.formatNumber(0) === '0' && HV.formatNumber(null) === '—', 'T11-3 平均点の表示は浮動小数の誤差を出さない・0は0・未登録は—');
-    check_(HV.formatSigned(-0.001) === '±0' && HV.formatSigned(2) === '+2' && HV.formatSigned(-2.5) === '−2.5', 'T11-4 差の符号表示');
+    check_(HV.formatSigned(-1e-9) === '±0' && HV.formatSigned(-0.001) === '−0.001' && HV.formatSigned(2) === '+2' && HV.formatSigned(-2.5) === '−2.5', 'T11-4 差の符号表示');
     check_(HV.groupGradeRecords([grade(2026, '中2', '仮評定', ALL3), grade(2026, '高1', '前期', ALL3)]).length === 0, 'T11-5 仮評定・中学以外の学年はまとめない');
     const r = HV.averageComparisonRows(HISTORY[1], { subjects: { english: fact(5) }, five_subject: fact(null) });
     check_(r[2].label === '理科' && r[2].score === null && r[2].average === null, 'T11-6 本人点数が無い教科は平均を求めない（推測しない）');
@@ -550,6 +550,41 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(r2[0].average === null && r2[0].diff === null && r2[1].average === 42 && r2[5].average === null, 'T11-6b 差だけ返っても本人点数が無ければ平均・差を出さない（5教科合計も同じ）');
     const hv = fs.readFileSync(path.join(PUBLIC_DIR, 'history-view.js'), 'utf8').replace(/\/\/.*$/gm, '');
     check_(!/innerHTML|localStorage|sessionStorage|fetch\(|ScoreApi/.test(hv), 'T11-7 history-view.jsは通信・保存・innerHTMLを使わない（表示だけ）');
+  }
+
+  // ---- T12: 最終確認での修正（読み取りは通信失敗時に1回だけ自動再試行する既存仕様のため、失敗は2回分用意する）（平均点の桁・履歴取得失敗の表示・利用終了の案内）
+  {
+    const sb = loadSandbox(handlers(), { stored: KEY_A });
+    const HV = sb.context.ScoreHistoryView;
+    const r = HV.averageComparisonRows({ english: 70, math: 0 }, { subjects: { english: fact(70 - 62.345), math: fact(0 - 48.25) }, five_subject: fact(null) });
+    check_(HV.formatNumber(r[0].average) === '62.345' && HV.formatSigned(r[0].diff) === '+7.655', 'T12-1 登録された平均点の桁（小数第3位）を丸めずに表示（計算誤差だけ除く）');
+    check_(HV.formatNumber(r[1].average) === '48.25' && HV.formatSigned(r[1].diff) === '−48.25', 'T12-2 本人0点・小数平均でも正確');
+    check_(HV.formatSigned(0.1 + 0.2 - 0.3) === '±0' && HV.formatNumber(0.1 + 0.2) === '0.3', 'T12-3 浮動小数の誤差は表示しない');
+  }
+  {
+    let n = 0;
+    const sb = loadSandbox(handlers({ getScoreHistory: () => { n++; return n <= 2 ? { __networkError: true } : { ok: true, history: HISTORY }; } }), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(12);
+    check_(activeStep(sb) === 'tests' && /通信エラー/.test(el(sb, 'testsMessage').textContent) && /もう一度「これまでの結果を見る」/.test(el(sb, 'testsMessage').textContent), 'T12-4 結果の取得失敗は、表示中のメニュー画面にエラーと再取得の案内を出す');
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(12);
+    check_(activeStep(sb) === 'score-history' && el(sb, 'historyList').children.length === 2 && el(sb, 'testsMessage').textContent === '', 'T12-5 もう一度押すと取得でき、メニューのエラー表示は消える');
+  }
+  {
+    const sb = loadSandbox(handlers(), { stored: KEY_A });
+    await tick(6); await pick(sb, 0); await enterScore(sb);
+    sb.context.ScoreAppUi.submitScore();
+    await tick(10);
+    check_(el(sb, 'doneExitHint').hidden === false && el(sb, 'doneExitBtn').hidden === false, 'T12-6 教室端末の完了画面に「利用終了・生徒切替」の案内を出す');
+  }
+  {
+    const sb = loadSandbox(handlers(), { hash: '#hs=' + HS });
+    await tick(12); await enterScore(sb);
+    sb.context.ScoreAppUi.submitScore();
+    await tick(10);
+    check_(el(sb, 'doneExitHint').hidden === true && el(sb, 'doneExitBtn').hidden === true, 'T12-7 家庭用リンクの完了画面には共用端末の案内を出さない');
   }
 
   console.log('=== history_view_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');

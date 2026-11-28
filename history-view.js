@@ -79,18 +79,23 @@
     return (isNumber(a) && isNumber(b)) ? b - a : null;
   }
 
-  // 小数第2位で丸め、末尾の0を落とす（平均点は小数のことがある。浮動小数の誤差を表示に出さない）。
+  // 浮動小数の計算誤差（例: 80 − 12.400000000000006）だけを取り除く。登録された平均点の桁（62.345など）は丸めない
+  // （サーバーのcurrent_gapは丸めていない生の差なので、本人点数 − 差 は登録された平均と一致する）。
+  var NOISE_SCALE = 1e6;
+  function denoise(n) {
+    var r = Math.round(n * NOISE_SCALE) / NOISE_SCALE;
+    return Math.abs(r) < 0.5 / NOISE_SCALE ? 0 : r;
+  }
+
   function formatNumber(n) {
     if (!isNumber(n)) return EMPTY;
-    var r = Math.round(n * 100) / 100;
-    if (Math.abs(r) < 0.005) r = 0;
-    return String(r);
+    return String(denoise(n));
   }
 
   function formatSigned(n) {
     if (!isNumber(n)) return '';
-    var r = Math.round(n * 100) / 100;
-    if (Math.abs(r) < 0.005) return '±0';
+    var r = denoise(n);
+    if (r === 0) return '±0';
     return (r > 0 ? '+' : '−') + String(Math.abs(r));
   }
 
