@@ -10,8 +10,9 @@
 <h1>成績・進路管理</h1>
 
 <!-- CLASSROOM-KEY (2026-11-29): this root page is the URL already given out. It opens only the student links
-     (#hs= 生徒専用リンク / #pe= 私立受験校の専用リンク). Without a link it shows step-moved. The classroom entry with the name
-     search is classroom/ (classroom/index.html = this file with the page marker 'classroom'; kept in sync by the tests). -->
+     (#hs= 生徒専用リンク / #pe= 私立受験校の専用リンク). Without a link it shows step-moved. It never loads the classroom key code.
+     CLASSROOM-SITE (2026-11-30): the classroom entry (name search, key registration, signing, the browser key) is a separate
+     HTTPS host built from this same file and commit by tools/build_classroom_site.js. -->
 <div id="step-moved" class="step">
   <h2 class="step-heading">ページが変わりました</h2>
   <div class="hint">生徒の方：先生から渡された「生徒専用リンク」を開いてください（自分の成績の入力・確認ができます）。</div>
@@ -346,7 +347,6 @@
 <script>window.SCORE_APP_PAGE = 'link';</script>
 <script src="config.js?v=20261130a"></script>
 <script src="device-auth.js?v=20261130a"></script>
-<script src="classroom-auth.js?v=20261130a"></script>
 <script src="api.js?v=20261130a"></script>
 <script src="history-view.js?v=20261130a"></script>
 <script src="app.js?v=20261130a"></script>

@@ -132,7 +132,9 @@ function loadSandbox(handlers, opts) {
   const cenv = require('./classroom_test_env').install(sandbox, o.classroomEnv);
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
-  ['config.js', 'device-auth.js', 'classroom-auth.js', 'api.js', 'history-view.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
+  // CLASSROOM-SITE: o.rootFiles = exactly the scripts of the real root index.html (no classroom-auth.js).
+  (o.rootFiles ? ['config.js', 'device-auth.js', 'api.js', 'history-view.js', 'app.js'] : ['config.js', 'device-auth.js', 'classroom-auth.js', 'api.js', 'history-view.js', 'app.js'])
+    .forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
   return { context, document: document_, fetchState, consoleLog, store, storageLog, windowListeners, cenv, location };
 }
 const STEPS = ['moved', 'classroom-register', 'device', 'home', 'search', 'tests', 'score', 'confirm', 'done', 'score-history', 'score-history-detail',
@@ -512,18 +514,46 @@ const credFields = (p) => ['classroomSession', 'homeToken', 'accessToken', 'clas
     check_(!!rp2 && !('editGrantedAt' in rp2) && !('editGrantedAt' in JSON.parse(rp2.signed)), 'C10-4 許可のない記録では許可を送らない（空欄の入力だけ）');
   }
 
+  // ---- C11: the real root page (no classroom-auth.js): notice without a link, student link works, no classroom key code at all
+  {
+    const sb = loadSandbox(classroomHandlers(), { rootFiles: true, classroomEnv: { page: 'link', classroom: false } });
+    await tick(8);
+    const r = await sb.context.ScoreApi.read('searchScoreEntryStudents', { keyword: '合成' });
+    check_(activeStep(sb) === 'moved' && typeof sb.context.ClassroomAuth === 'undefined' && r.errorCode === 'LINK_REQUIRED' && sb.cenv.idb.log.length === 0 &&
+      sb.fetchState.calls.every((c) => c.action === 'ping' || c.method === 'GET'), 'C11-1 ルート（教室の鍵のコードなし）: リンクなしは案内だけ、名前検索は送らない、IndexedDBに触れない');
+    const sl = loadSandbox(classroomHandlers(), { rootFiles: true, hash: '#hs=' + HS_ENTRY, classroomEnv: { page: 'link', classroom: false } });
+    await tick(12);
+    const lp = lastPayload(sl, 'listAvailableTests');
+    check_(activeStep(sl) === 'tests' && !!lp && credFields(lp).join(',') === 'homeToken' && sl.cenv.idb.log.length === 0, 'C11-2 ルートで生徒専用リンク（入力可）を開くと本人のメニュー（リンクだけで送る・IndexedDBに触れない）');
+  }
+
   // ---- C9: page files
   {
+    // CLASSROOM-SITE (2026-11-30): the classroom entry is a separate host built from this repository by
+    // tools/build_classroom_site.js; the existing Pages (this root) only opens the student links and has no classroom/.
+    const os = require('os');
+    const site = require('../tools/build_classroom_site');
     const root = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
-    const cls = fs.readFileSync(path.join(PUBLIC_DIR, 'classroom', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
-    const expected = require('./build_classroom_page').build(root);
-    check_(cls === expected, 'C9-1 classroom/index.html は index.html と同じ画面（ページの印・相対パス・題名だけ違う）');
-    check_(/window\.SCORE_APP_PAGE = 'link';/.test(root) && /window\.SCORE_APP_PAGE = 'classroom';/.test(cls), 'C9-2 ルートはリンク用、classroom/は教室用の印');
-    const vs = (html) => Array.from(html.matchAll(/(?:src|href)="(?:\.\.\/)?([a-z-]+\.(?:js|css))\?v=([0-9a-z]+)"/g)).map((m) => m[1] + '@' + m[2]);
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'classroom-site-'));
+    const manifest = site.build(PUBLIC_DIR, out, 'test');
+    let verified = false;
+    try { site.verify(out); verified = true; } catch (e) { verified = false; }
+    const cls = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+    const lines = (t) => t.split('\n');
+    const extra = lines(cls).filter((l) => lines(root).indexOf(l) === -1);
+    check_(verified && Object.keys(manifest.files).length === 8 && !fs.existsSync(path.join(PUBLIC_DIR, 'classroom')) &&
+      JSON.stringify(extra) === JSON.stringify(['<title>成績・進路管理（教室用）</title>', "<script>window.SCORE_APP_PAGE = 'classroom';</script>", '<script src="classroom-auth.js?v=' + (root.match(/device-auth\.js\?v=([0-9a-z]+)/) || [])[1] + '"></script>']),
+      'C9-1 教室サイトは同じindex.htmlから作り、違いはページの印・題名・classroom-auth.jsの追加だけ（ルートにclassroom/は置かない）');
+    check_(/window\.SCORE_APP_PAGE = 'link';/.test(root) && root.indexOf('classroom-auth.js') === -1, 'C9-2 ルート（生徒リンクの入口）は教室の鍵のコードを読み込まない');
+    const vs = (html) => Array.from(html.matchAll(/(?:src|href)="([a-z-]+\.(?:js|css))\?v=([0-9a-z]+)"/g)).map((m) => m[1] + '@' + m[2]);
     const files = vs(root);
-    check_(files.length === 7 && new Set(files.map((f) => f.split('@')[1])).size === 1 && JSON.stringify(vs(cls)) === JSON.stringify(files) &&
-      files.map((f) => f.split('@')[0]).join(',') === 'style.css,config.js,device-auth.js,classroom-auth.js,api.js,history-view.js,app.js',
-      'C9-3 スクリプト・CSSに同じ版番号を付ける（古いキャッシュと混ざらない）');
+    const clsFiles = vs(cls);
+    check_(files.length === 6 && new Set(files.concat(clsFiles).map((f) => f.split('@')[1])).size === 1 &&
+      files.map((f) => f.split('@')[0]).join(',') === 'style.css,config.js,device-auth.js,api.js,history-view.js,app.js' &&
+      clsFiles.map((f) => f.split('@')[0]).join(',') === 'style.css,config.js,device-auth.js,classroom-auth.js,api.js,history-view.js,app.js' &&
+      clsFiles.every((f) => fs.existsSync(path.join(out, f.split('@')[0]))),
+      'C9-3 両方の入口のスクリプト・CSSに同じ版番号、教室サイトは必要なファイルをすべて同じホストから読む');
+    fs.rmSync(out, { recursive: true, force: true });
     const ca = fs.readFileSync(path.join(PUBLIC_DIR, 'classroom-auth.js'), 'utf8').replace(/\/\/.*$/gm, '');
     check_(!/localStorage|sessionStorage|document\.cookie|console\./.test(ca) && /importKey\('raw', secretBytes, \{ name: 'HMAC', hash: 'SHA-256' \}, false, \['sign'\]\)/.test(ca),
       'C9-4 classroom-auth.jsはlocalStorage・Cookie・consoleを使わず、署名鍵は取り出せない形（extractable=false）で作る');
