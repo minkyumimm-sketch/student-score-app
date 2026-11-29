@@ -4,6 +4,7 @@
 //
 //   node tools/build_classroom_site.js <srcDir> <outDir> [sourceCommit]   build
 //   node tools/build_classroom_site.js --verify <outDir>                  check the built files against site-manifest.json
+//   node tools/build_classroom_site.js --compare <outDir> <siteUrl>       compare the live host with the local build (read-only)
 //
 // Output (all same-directory files, no external scripts):
 //   index.html          = index.html with the page marker 'classroom', the title 「成績・進路管理（教室用）」 and
@@ -63,9 +64,29 @@ function verify(outDir) {
   return manifest;
 }
 
+// --compare <outDir> <siteUrl>: fetch every built file from the live host and compare it with the local build
+// (build the local copy from the approved commit first, e.g. from `git archive <sha>`). Read-only.
+async function compare(outDir, siteUrl) {
+  const manifest = verify(outDir);
+  const base = siteUrl.endsWith('/') ? siteUrl : siteUrl + '/';
+  const rows = [];
+  for (const f of Object.keys(manifest.files).sort()) {
+    const r = await fetch(base + f, { cache: 'no-store' });
+    const buf = Buffer.from(await r.arrayBuffer());
+    rows.push({ file: f, status: r.status, match: r.status === 200 && sha256(buf) === manifest.files[f] });
+  }
+  return { sourceCommit: manifest.sourceCommit, rows, allMatch: rows.every((x) => x.match) };
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
-  if (args[0] === '--verify') {
+  if (args[0] === '--compare') {
+    compare(args[1], args[2]).then((r) => {
+      r.rows.forEach((x) => console.log((x.match ? 'MATCH ' : 'DIFF  ') + x.file + ' status=' + x.status));
+      console.log('source ' + r.sourceCommit + ' allMatch=' + r.allMatch);
+      process.exitCode = r.allMatch ? 0 : 1;
+    }, (e) => { console.error(String(e)); process.exitCode = 2; });
+  } else if (args[0] === '--verify') {
     const m = verify(args[1]);
     console.log('verified ' + Object.keys(m.files).length + ' files from ' + (m.sourceCommit || '(no commit)'));
   } else {
@@ -74,4 +95,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { build, verify, classroomIndex, COPY };
+module.exports = { build, verify, compare, classroomIndex, COPY };
