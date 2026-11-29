@@ -7,8 +7,9 @@
 //   Why: the Pages origin (https://<owner>.github.io) is shared by every Pages site of the same owner, and path does not
 //   separate browser storage. A plain token in localStorage could be read and copied by any of them. A non-extractable
 //   key can't be read out or copied to another browser; a script on the same origin could only use it inside this browser.
-// - Every classroom request is signed (sig = HMAC(secret, 'cs1|' + id + '|' + ts + '|' + nonce + '|' + action)); see
-//   ClassroomAccess.gs. The server recomputes it. A reissued / revoked key makes the next request fail (CLASSROOM_DENIED),
+// - Every classroom request is signed (SIGNED-BODY, 2026-11-30):
+//     sig = HMAC(secret, 'cs2|' + id + '|' + ts + '|' + nonce + '|' + action + '|' + SHA-256(signed))
+//   where signed is the exact JSON string of the request (action, target student / record, values); see ClassroomAccess.gs. The server recomputes it. A reissued / revoked key makes the next request fail (CLASSROOM_DENIED),
 //   and the registration here is then forgotten.
 // - Only the classroom page (window.SCORE_APP_PAGE === 'classroom') initializes this module. The root page (student links)
 //   never reads the stored registration.
@@ -162,17 +163,20 @@ window.ClassroomAuth = (function () {
     });
   }
 
-  // Resolves { id, ts, nonce, sig } for this action, or rejects when not registered.
-  function sign(action) {
+  // Resolves { id, ts, nonce, sig } for this action and this exact request body (string), or rejects when not registered.
+  function sign(action, signedBody) {
     if (!isRegistered()) return Promise.reject(new Error('not registered'));
+    if (typeof signedBody !== 'string' || !signedBody) return Promise.reject(new Error('no body'));
     var dev = device_;
     var c = cryptoApi_();
     var nonceBytes = new Uint8Array(16);
     c.getRandomValues(nonceBytes);
     var nonce = toHex_(nonceBytes.buffer);
     var ts = Date.now() + (dev.offset || 0);
-    var message = 'cs1|' + dev.id + '|' + ts + '|' + nonce + '|' + String(action);
-    return c.subtle.sign('HMAC', dev.key, new TextEncoder().encode(message)).then(function (sigBuffer) {
+    return c.subtle.digest('SHA-256', new TextEncoder().encode(signedBody)).then(function (hashBuffer) {
+      var message = 'cs2|' + dev.id + '|' + ts + '|' + nonce + '|' + String(action) + '|' + toHex_(hashBuffer);
+      return c.subtle.sign('HMAC', dev.key, new TextEncoder().encode(message));
+    }).then(function (sigBuffer) {
       return { id: dev.id, ts: ts, nonce: nonce, sig: toHex_(sigBuffer) };
     });
   }

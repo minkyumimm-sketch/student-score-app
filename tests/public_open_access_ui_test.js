@@ -253,7 +253,7 @@ function openHandlers(extra) {
     const se = calls(sb, 'searchScoreEntryStudents');
     // CLASSROOM-KEY (2026-11-29, spec change): the name search carries the browser's signed classroom session (and nothing else).
     check_(se.length === 1 && !('deviceKey' in se[0].payload) && !('homeToken' in se[0].payload) &&
-      require('./classroom_test_env').verifySession(se[0].payload.classroomSession, 'searchScoreEntryStudents'), 'O1-2 名前検索は教室の署名付きセッションだけで送る（旧端末キー・生徒リンクなし）');
+      require('./classroom_test_env').verifySession(se[0].payload, 'searchScoreEntryStudents'), 'O1-2 名前検索は教室の署名付きセッションだけで送る（旧端末キー・生徒リンクなし）');
     check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん' && el(sb, 'backToSearchBtn').hidden === false, 'O1-3 名前を選ぶとその生徒の総合メニュー');
     check_(el(sb, 'showTargetSchoolsBtn').hidden === true, 'O1-4 名前選択では「志望校を見る」を出さない');
     check_(sb.storageLog.every((x) => x.indexOf('set:') !== 0), 'O1-5 何も保存しない（localStorageへの書込み0件）');

@@ -65,6 +65,10 @@ function makeCrypto() {
       Object.defineProperty(key, '__raw', { value: raw, enumerable: false });
       return Promise.resolve(key);
     },
+    digest: (alg, data) => {
+      const h = nodeCrypto.createHash('sha256').update(Buffer.from(data)).digest();
+      return Promise.resolve(h.buffer.slice(h.byteOffset, h.byteOffset + h.byteLength));
+    },
     sign: (alg, key, data) => {
       const mac = nodeCrypto.createHmac('sha256', key.__raw).update(Buffer.from(data)).digest();
       return Promise.resolve(mac.buffer.slice(mac.byteOffset, mac.byteOffset + mac.byteLength));
@@ -96,11 +100,16 @@ function install(sandbox, opts) {
   return { idb: idb, device: SYNTHETIC_DEVICE };
 }
 
-// Checks a classroomSession sent by the app against the synthetic device (the server's rule, ClassroomAccess.gs).
-function verifySession(session, action, device) {
+// Checks a request (its classroomSession + signed body) sent by the app against the synthetic device (the server's rule,
+// ClassroomAccess.gs SIGNED-BODY): the signature covers SHA-256 of payload.signed, and signed must parse to the same action.
+function verifySession(payload, action, device) {
   const d = device || SYNTHETIC_DEVICE;
-  if (!session || session.id !== d.id || !/^[0-9a-f]{32}$/.test(String(session.nonce)) || typeof session.ts !== 'number') return false;
-  const expected = nodeCrypto.createHmac('sha256', Buffer.from(d.secret, 'utf8')).update('cs1|' + session.id + '|' + session.ts + '|' + session.nonce + '|' + action, 'utf8').digest('hex');
+  const session = payload && payload.classroomSession;
+  if (!session || session.id !== d.id || !/^[0-9a-f]{32}$/.test(String(session.nonce)) || typeof session.ts !== 'number' || typeof payload.signed !== 'string') return false;
+  let inner = null; try { inner = JSON.parse(payload.signed); } catch (e) { return false; }
+  if (!inner || inner.action !== action || 'classroomSession' in inner || 'signed' in inner) return false;
+  const bodyHash = nodeCrypto.createHash('sha256').update(payload.signed, 'utf8').digest('hex');
+  const expected = nodeCrypto.createHmac('sha256', Buffer.from(d.secret, 'utf8')).update('cs2|' + session.id + '|' + session.ts + '|' + session.nonce + '|' + action + '|' + bodyHash, 'utf8').digest('hex');
   return expected === session.sig;
 }
 

@@ -288,7 +288,7 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
     await search(sb, '合成');
     const sc = sb.fetchState.calls.filter((c) => c.action === 'searchScoreEntryStudents');
     // SCORE-OPEN-NAME-SELECT (2026-11-28): the classroom device key was retired (spec change). The normal URL sends no credential.
-    check_(sc.length === 1 && !('deviceKey' in sc[0].payload) && !('homeToken' in sc[0].payload) && !(STORAGE_KEY in sb.store) && require('./classroom_test_env').verifySession(sc[0].payload.classroomSession, 'searchScoreEntryStudents'), 'U7-2 教室用ページの通信は教室の署名付きセッションだけ（旧端末キーもhomeTokenも送らない（旧キーは削除）');
+    check_(sc.length === 1 && !('deviceKey' in sc[0].payload) && !('homeToken' in sc[0].payload) && !(STORAGE_KEY in sb.store) && require('./classroom_test_env').verifySession(sc[0].payload, 'searchScoreEntryStudents'), 'U7-2 教室用ページの通信は教室の署名付きセッションだけ（旧端末キーもhomeTokenも送らない（旧キーは削除）');
     sb.document.getElementById('studentList').children[0].click();
     await tick(10);
     check_(activeStep(sb) === 'tests' && sb.document.getElementById('backToSearchBtn').hidden === false, 'U7-3 （回帰）教室端末では生徒を選ぶとテスト一覧へ進み、「生徒選択に戻る」を隠さない');

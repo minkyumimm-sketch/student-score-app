@@ -275,7 +275,7 @@ const credFields = (p) => ['classroomSession', 'homeToken', 'accessToken', 'clas
     check_(sb.storageLog.every((m) => m.indexOf('set:') !== 0), 'C2-7 localStorageには何も書かない');
     await search(sb, '合成');
     const sp = lastPayload(sb, 'searchScoreEntryStudents');
-    check_(!!sp && credFields(sp).join(',') === 'classroomSession' && verifySession(sp.classroomSession, 'searchScoreEntryStudents', NEW_DEVICE),
+    check_(!!sp && credFields(sp).join(',') === 'classroomSession' && verifySession(sp, 'searchScoreEntryStudents', NEW_DEVICE),
       'C2-8 名前検索は登録した端末の署名付きセッションだけで送る（キーは再送しない）');
     const leaked = sb.fetchState.calls.filter((c) => c.action !== 'registerClassroom').some((c) => JSON.stringify(c.payload).indexOf('ABCDEFGHJK') !== -1 || JSON.stringify(c.payload).indexOf(NEW_DEVICE.secret) !== -1);
     check_(!leaked && sb.consoleLog.every((m) => m.indexOf('ABCDE') === -1 && m.indexOf(NEW_DEVICE.secret) === -1), 'C2-9 以後の通信・consoleにキー・秘密値が出ない');
@@ -301,7 +301,7 @@ const credFields = (p) => ['classroomSession', 'homeToken', 'accessToken', 'clas
     el(sb, 'studentList').children[0].click();
     await tick(10);
     const lp = lastPayload(sb, 'listAvailableTests');
-    check_(activeStep(sb) === 'tests' && verifySession(lp.classroomSession, 'listAvailableTests', NEW_DEVICE) && credFields(lp).join(',') === 'classroomSession', 'C3-2 生徒を選ぶとその生徒のメニュー（署名付き）');
+    check_(activeStep(sb) === 'tests' && verifySession(lp, 'listAvailableTests', NEW_DEVICE) && credFields(lp).join(',') === 'classroomSession', 'C3-2 生徒を選ぶとその生徒のメニュー（署名付き）');
     sb.context.ScoreAppUi.backToSearch();
     check_(activeStep(sb) === 'search' && el(sb, 'studentSearch').value === '' && el(sb, 'studentList').children.length === 0 && el(sb, 'testList').innerHTML === '',
       'C3-3 「利用終了・生徒切替」で前の生徒の画面・検索語を消し、登録は残す（名前検索に戻る）');
@@ -440,6 +440,76 @@ const credFields = (p) => ['classroomSession', 'homeToken', 'accessToken', 'clas
       'C8-7 入力可のリンクでは結果詳細で空欄の順位を入力できる（登録済みの順位はロック・教室と同じ）');
     const sv2 = await openDetail(HS_VIEW);
     check_(el(sv2, 'saveHistoryRankBtn').hidden === true && el(sv2, 'hdr_math').disabled === true, 'C8-8 閲覧のみのリンクでは順位を表示だけ');
+  }
+
+  // ---- C10: STALE-SAVE-GUARD / SIGNED-BODY: the screens present the permission they were shown; the signed body = what runs
+  {
+    const GR = { studentId: 'S9001', year: 2026, grade: '中2', term: '前期', subjects: { japanese: 3, social: 3, math: 3, science: 3, music: 3, art: 3, pe: 3, tech_home: 3, english: 3 },
+      confirmationStatus: 'unconfirmed', revision: 2, updatedAt: '2026-11-01T00:00:00.000Z', sonNaishin: 27, kansanNaishin: 39, referenceScore300: 180 };
+    const H = [{ test_id: 'T1', test_name: '合成1学期期末', english: 60, math: 50, science: 40, social: 30, japanese: 20, five_subject_total: 200,
+      english_rank: 12, math_rank: 10, science_rank: 9, social_rank: 8, japanese_rank: 7, total_rank: 6, edit_granted: true, edit_granted_at: 'G-RANK' }];
+    const sb = loadSandbox(classroomHandlers({
+      listAvailableTests: () => ({ ok: true, tests: [{ testId: 'T3', testName: '合成期末', resubmit: true, grantedAt: 'G-SCORE' }] }),
+      getScoreHistory: () => ({ ok: true, history: H }), getScoreFeedback: () => ({ ok: true, feedback: [] }), getRelativeGrowth: () => ({ ok: true, relativeGrowth: null }),
+      listGradeHistory: () => ({ ok: true, history: [] }), listStudentSchoolAverages: () => ({ ok: true, tests: [] }),
+      saveScoreRank: () => ({ ok: true, history: H[0] }),
+      getGradeHistory: () => ({ ok: true, record: GR, editGranted: true, editGrantedAt: 'G-GRADE' }),
+      saveGradeHistory: (p) => ({ ok: true, record: Object.assign({}, GR, { revision: 3, subjects: p.subjects }) })
+    }), { classroomEnv: {} });
+    await tick(8);
+    await search(sb);
+    el(sb, 'studentList').children[0].click();
+    await tick(10);
+    el(sb, 'testList').children[0].click();
+    ['english', 'math', 'science', 'social', 'japanese'].forEach((k) => { el(sb, 's_' + k).value = '50'; });
+    sb.context.ScoreAppUi.goToConfirm();
+    sb.context.ScoreAppUi.submitScore();
+    await tick(10);
+    const sp = lastPayload(sb, 'submitStudentScore');
+    const inner = sp && JSON.parse(sp.signed);
+    check_(!!sp && sp.editGrantedAt === 'G-SCORE' && inner.editGrantedAt === 'G-SCORE' && inner.studentId === 'S9001' && inner.testId === 'T3' && inner.english === '50' &&
+      verifySession(sp, 'submitStudentScore'), 'C10-1 先生の許可で修正する保存は、見せられた許可（grantedAt）を署名した内容に含めて送る');
+    sb.context.ScoreAppUi.backToStudentMenu();
+    await tick(10);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(10);
+    el(sb, 'historyList').children[0].click();
+    await tick(10);
+    el(sb, 'hdr_english').value = '11';
+    sb.context.ScoreAppUi.saveHistoryRank();
+    await tick(10);
+    const rp = lastPayload(sb, 'saveScoreRank');
+    check_(!!rp && rp.editGrantedAt === 'G-RANK' && JSON.parse(rp.signed).editGrantedAt === 'G-RANK' && verifySession(rp, 'saveScoreRank'), 'C10-2 結果詳細の順位の修正も、その記録の許可（edit_granted_at）を送る');
+    sb.context.ScoreAppUi.backToStudentMenu();
+    await tick(10);
+    sb.context.ScoreAppUi.showGradeInput();
+    el(sb, 'gradeYearSelect').value = '2026';
+    el(sb, 'gradeLevelSelect').value = '中2';
+    el(sb, 'gradeTermSelect').value = '前期';
+    sb.context.ScoreAppUi.goToGradeForm();
+    await tick(10);
+    el(sb, 'g_japanese').value = '4';
+    sb.context.ScoreAppUi.goToGradeConfirm();
+    sb.context.ScoreAppUi.saveGradeHistoryEntry();
+    await tick(10);
+    const gp = lastPayload(sb, 'saveGradeHistory');
+    check_(!!gp && gp.editGrantedAt === 'G-GRADE' && gp.expectedRevision === 2 && JSON.parse(gp.signed).editGrantedAt === 'G-GRADE' && verifySession(gp, 'saveGradeHistory'),
+      'C10-3 内申点の修正も、見せられた許可（editGrantedAt）と版を送る');
+    const sb2 = loadSandbox(classroomHandlers({ getScoreHistory: () => ({ ok: true, history: [Object.assign({}, H[0], { edit_granted: undefined, edit_granted_at: undefined, math_rank: null })] }),
+      getScoreFeedback: () => ({ ok: true, feedback: [] }), getRelativeGrowth: () => ({ ok: true, relativeGrowth: null }), saveScoreRank: () => ({ ok: true, history: H[0] }) }), { classroomEnv: {} });
+    await tick(8);
+    await search(sb2);
+    el(sb2, 'studentList').children[0].click();
+    await tick(10);
+    sb2.context.ScoreAppUi.showScoreHistory();
+    await tick(10);
+    el(sb2, 'historyList').children[0].click();
+    await tick(10);
+    el(sb2, 'hdr_math').value = '5';
+    sb2.context.ScoreAppUi.saveHistoryRank();
+    await tick(10);
+    const rp2 = lastPayload(sb2, 'saveScoreRank');
+    check_(!!rp2 && !('editGrantedAt' in rp2) && !('editGrantedAt' in JSON.parse(rp2.signed)), 'C10-4 許可のない記録では許可を送らない（空欄の入力だけ）');
   }
 
   // ---- C9: page files

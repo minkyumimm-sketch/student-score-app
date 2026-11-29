@@ -640,6 +640,9 @@
       japaneseRank: ranks.japaneseRank,
       totalRank: ranks.totalRank
     };
+    // STALE-SAVE-GUARD (2026-11-30): a re-entry presents the teacher's permission it was shown (listAvailableTests grantedAt);
+    // the server uses the permission only for that exact value, so a save prepared before a newer permission can't use it.
+    if (state.selectedTest && state.selectedTest.resubmit && typeof state.selectedTest.grantedAt === 'string') payload.editGrantedAt = state.selectedTest.grantedAt;
 
     var submittingStudentId = payload.studentId;
     ScoreApi.post('submitStudentScore', payload).then(function (result) {
@@ -1136,6 +1139,9 @@
       japaneseRank: ranks.japaneseRank,
       totalRank: ranks.totalRank
     };
+    // STALE-SAVE-GUARD: present the permission shown on this history entry (getScoreHistory edit_granted_at), if any.
+    var shownEntry = state.selectedHistoryEntry;
+    if (shownEntry && shownEntry.edit_granted === true && typeof shownEntry.edit_granted_at === 'string') payload.editGrantedAt = shownEntry.edit_granted_at;
 
     ScoreApi.post('saveScoreRank', payload).then(function (result) {
       btn.disabled = false;
@@ -1391,6 +1397,7 @@
       state.gradeInput.fetched = true;
       state.gradeInput.existingRecord = result.record; // nullまたはrecordオブジェクト
       state.gradeInput.editGranted = result.editGranted === true; // SCORE-EDIT-LOCK-S2
+      state.gradeInput.editGrantedAt = typeof result.editGrantedAt === 'string' ? result.editGrantedAt : null; // STALE-SAVE-GUARD
       state.gradeInput.expectedRevision = result.record ? result.record.revision : 0;
       callback(true);
     });
@@ -1576,6 +1583,7 @@
       subjects: {},
       expectedRevision: state.gradeInput.expectedRevision
     };
+    if (state.gradeInput.editGranted && state.gradeInput.editGrantedAt) payload.editGrantedAt = state.gradeInput.editGrantedAt; // STALE-SAVE-GUARD
     // GATE5: 未入力はnullとして送信する（送信時には9教科すべてのキーを含める。部分PATCHにしない）。
     GRADE_SUBJECT_KEYS.forEach(function (key) {
       var v = subjects[key];

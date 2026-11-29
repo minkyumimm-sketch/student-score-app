@@ -316,6 +316,7 @@ window.ScoreApi = (function () {
     delete body.homeToken;
     delete body.deviceKey;
     delete body.classroomSession;
+    delete body.signed;
     if (plan.kind !== 'privateExam') delete body.accessToken;
     if (plan.kind !== 'register') delete body.classroomKey;
     if (plan.kind === 'home') body.homeToken = plan.token;
@@ -323,12 +324,15 @@ window.ScoreApi = (function () {
   }
 
   // A string for every kind except classroom (sent at once, as before); a Promise of the string for a signed request.
+  // SIGNED-BODY (2026-11-30): a classroom request carries 'signed' = the exact JSON string of the request to run; the
+  // signature covers its SHA-256 and the server runs only that. The same fields are also sent in plain beside it, only so
+  // that a server rolled back to the previous version (which ignores 'signed') still reads the request.
   function buildBody_(action, payload, c) {
     var body = bodyObject_(action, payload, c.plan);
     if (c.plan.kind !== 'classroom') return JSON.stringify(body);
-    return window.ClassroomAuth.sign(action).then(function (session) {
-      body.classroomSession = session;
-      return JSON.stringify(body);
+    var signed = JSON.stringify(body);
+    return window.ClassroomAuth.sign(action, signed).then(function (session) {
+      return JSON.stringify(Object.assign({}, body, { classroomSession: session, signed: signed }));
     });
   }
 
