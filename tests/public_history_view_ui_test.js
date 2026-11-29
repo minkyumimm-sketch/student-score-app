@@ -273,13 +273,14 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(activeStep(sb) === 'confirm' && calls(sb, 'submitStudentScore').length === 1 && /通信エラー/.test(el(sb, 'confirmMessage').textContent), 'T3-2 通信失敗は完了にせず、自動再送もしない（POST 1回）');
   }
   // SCORE-OPEN-NAME-SELECT (2026-11-28): the device key (and its denial) was retired; the remaining credential that can be
-  // revoked during a save is the home link.
+  // revoked during use is the home link. HOME-LINK-READ-ONLY (2026-11-29, spec change): the home link saves nothing, so the
+  // revocation is now noticed on the next view (before: on a save).
   {
-    const sb = loadSandbox(handlers({ submitStudentScore: () => ({ ok: false, error: 'このリンクは使えません。', errorCode: 'HOME_ACCESS_DENIED' }) }), { hash: '#hs=' + HS });
-    await tick(12); await enterScore(sb);
-    sb.context.ScoreAppUi.submitScore();
+    const sb = loadSandbox(handlers({ getScoreHistory: () => ({ ok: false, error: 'このリンクは使えません。', errorCode: 'HOME_ACCESS_DENIED' }) }), { hash: '#hs=' + HS });
+    await tick(12);
+    sb.context.ScoreAppUi.showScoreHistory();
     await tick(10);
-    check_(activeStep(sb) === 'home' && /使えません/.test(el(sb, 'homeMessage').textContent), 'T3-3 保存中に家庭用リンクが失効したら案内して終了（完了画面・メニューへは行かない）');
+    check_(activeStep(sb) === 'home' && /使えません/.test(el(sb, 'homeMessage').textContent), 'T3-3 閲覧中に家庭用リンクが失効したら案内して終了（結果・メニューへは行かない）');
     sb.context.ScoreAppUi.backToStudentMenu();
     await tick(6);
     check_(activeStep(sb) === 'home' && calls(sb, 'searchScoreEntryStudents').length === 0, 'T3-4 その後「メニューに戻る」を押しても前の生徒のメニュー・名前検索は出ない');
@@ -341,16 +342,29 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(activeStep(sb) === 'avg-confirm', 'T4-8 学年平均点の書込みを拒否されたら完了にしない（担当者条件はサーバーのまま）');
   }
 
-  // ---- T5: 家庭用リンク（S3）。保存後は本人のメニュー。「利用終了・生徒切替」は出さない。他の生徒へ行けない
+  // ---- T5: 家庭用リンク（S3）。HOME-LINK-READ-ONLY (2026-11-29, spec change): 確認だけ（入力・保存はできない）。
+  //      「利用終了・生徒切替」は出さない。他の生徒へ行けない
   {
     const sb = loadSandbox(handlers(), { hash: '#hs=' + HS });
     await tick(12);
     check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん', 'T5-1 （前提）家庭用リンクで本人のメニュー');
-    await enterScore(sb);
-    sb.context.ScoreAppUi.submitScore();
+    check_(el(sb, 'testList').hidden === true && el(sb, 'testList').children.length === 0 && el(sb, 'homeReadOnlyNotice').hidden === false &&
+      calls(sb, 'listAvailableTests').length === 0 && calls(sb, 'isAverageInputMember').length === 0 && el(sb, 'showAverageInputBtn').hidden === true,
+      'T5-2 家庭用: 入力するテストの一覧・学年平均の入力は出さず（取得もしない）、確認だけの案内を出す');
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    el(sb, 'historyList').children[0].click();
     await tick(10);
-    const sc = calls(sb, 'submitStudentScore');
-    check_(activeStep(sb) === 'done' && el(sb, 'doneExitBtn').hidden === true && sc.length === 1 && sc[0].payload.homeToken === HS && !('deviceKey' in sc[0].payload), 'T5-2 家庭用: 保存はhomeTokenだけ・完了画面に「利用終了・生徒切替」を出さない');
+    const rg = calls(sb, 'getRelativeGrowth');
+    check_(['hdr_english', 'hdr_math', 'hdr_science', 'hdr_social', 'hdr_japanese', 'hdr_total'].every((id) => el(sb, id).disabled === true) &&
+      el(sb, 'saveHistoryRankBtn').hidden === true && /登録されている順位/.test(el(sb, 'historyRankHint').textContent),
+      'T5-2b 家庭用: 結果詳細の学年順位は表示だけ（入力欄は無効・「順位を保存する」なし）');
+    check_(el(sb, 'historyAverageComparison').hidden === false && rg.length >= 1 && rg.every((c) => c.payload.homeToken === HS),
+      'T5-2c 家庭用: 結果詳細の学年平均点との比較は見られる（homeTokenで取得）');
+    sb.context.ScoreAppUi.saveHistoryRank();
+    await tick(10);
+    check_(writes(sb).length === 0, 'T5-2d 家庭用: 順位の保存を呼んでも何も送らない');
+    sb.context.ScoreAppUi.backToScoreHistory();
     sb.context.ScoreAppUi.backToStudentMenu();
     await tick(10);
     check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん' && calls(sb, 'searchScoreEntryStudents').length === 0, 'T5-3 家庭用: 本人のメニューへ戻る（名簿・検索は呼ばない）');
@@ -634,11 +648,22 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(el(sb, 'doneExitHint').hidden === false && el(sb, 'doneExitBtn').hidden === false, 'T12-6 教室端末の完了画面に「利用終了・生徒切替」の案内を出す');
   }
   {
+    // HOME-LINK-READ-ONLY (2026-11-29, spec change): the home link saves nothing (no test to enter is listed), so it never
+    // reaches a done screen.
     const sb = loadSandbox(handlers(), { hash: '#hs=' + HS });
-    await tick(12); await enterScore(sb);
-    sb.context.ScoreAppUi.submitScore();
+    await tick(12);
+    check_(activeStep(sb) !== 'done' && writes(sb).length === 0 && el(sb, 'testList').children.length === 0, 'T12-7 家庭用リンクは保存できないため完了画面へ進まない（何も送らない）');
+  }
+  {
+    // HOME-LINK-READ-ONLY: control. The normal URL keeps the rank entry on the result detail.
+    const sb = loadSandbox(handlers(), { stored: KEY_A });
+    await tick(6); await pick(sb, 0);
+    sb.context.ScoreAppUi.showScoreHistory();
+    await tick(8);
+    el(sb, 'historyList').children[0].click();
     await tick(10);
-    check_(el(sb, 'doneExitHint').hidden === true && el(sb, 'doneExitBtn').hidden === true, 'T12-7 家庭用リンクの完了画面には共用端末の案内を出さない');
+    check_(el(sb, 'saveHistoryRankBtn').hidden === false && /入力・訂正/.test(el(sb, 'historyRankHint').textContent) && el(sb, 'homeReadOnlyNotice').hidden === true,
+      'T12-8 （回帰）通常URLの結果詳細には順位の入力・保存をこれまでどおり出す');
   }
 
   console.log('=== history_view_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');

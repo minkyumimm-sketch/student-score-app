@@ -169,7 +169,8 @@ function homeHandlers(extra) {
     listAvailableTests: (p) => (p.homeToken === HS ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] }
       : (!('deviceKey' in p) ? { ok: true, tests: [{ testId: 'T1', testName: '合成テスト' }] } : { ok: false, error: 'x', errorCode: p.homeToken ? 'HOME_ACCESS_DENIED' : 'DEVICE_ACCESS_DENIED' })),
     isAverageInputMember: (p) => (p.homeToken === HS || !('deviceKey' in p) ? { ok: true, isMember: false } : { ok: false, error: 'x', errorCode: p.homeToken ? 'HOME_ACCESS_DENIED' : 'DEVICE_ACCESS_DENIED' }),
-    submitStudentScore: (p) => ({ ok: true, score: {}, feedback: [] })
+    submitStudentScore: (p) => ({ ok: true, score: {}, feedback: [] }),
+    getScoreHistory: (p) => (p.homeToken === HS || !('homeToken' in p) ? { ok: true, history: [] } : { ok: false, error: 'x', errorCode: 'HOME_ACCESS_DENIED' })
   }, extra || {}));
 }
 const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping');
@@ -184,8 +185,14 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
     check_(v.length === 1 && v[0].method === 'POST' && v[0].payload.homeToken === HS && !('deviceKey' in v[0].payload) && v[0].url.indexOf('hs1_') === -1,
       'U1-2 リンクの確認はPOST本文のhomeTokenだけで送る（URLに載せない・端末キーなし）');
     check_(activeStep(sb) === 'tests' && sb.document.getElementById('testsStudentLabel').textContent === '合成生徒 さん', 'U1-3 未登録のスマホでも、本人のテスト一覧へ直接進む（名前検索なし）');
-    const lat = sb.fetchState.calls.filter((c) => c.action === 'listAvailableTests');
-    check_(lat.length === 1 && lat[0].payload.homeToken === HS && !('deviceKey' in lat[0].payload), 'U1-4 本人のデータ取得もhomeTokenで送る（端末キーなし）');
+    // HOME-LINK-READ-ONLY (2026-11-29, spec change): the home link is view-only. Opening it loads no entry list (before:
+    // listAvailableTests with homeToken) and asks nothing else than who the link is for.
+    const doc = sb.document;
+    check_(homeCalls(sb).map((c) => c.action).join(',') === 'verifyHomeAccess', 'U1-4 開いた直後に送るのはリンクの確認だけ（入力用のテスト一覧・学年平均担当の確認は送らない）');
+    check_(doc.getElementById('homeReadOnlyNotice').hidden === false && doc.getElementById('scoreEntryBlock').hidden === true && doc.getElementById('testList').hidden === true &&
+      doc.getElementById('testList').children.length === 0, 'U1-4b 「確認だけできます」の案内を出し、点数入力の見出し・テスト一覧は出さない');
+    check_(['showAverageInputBtn', 'showGradeInputBtn', 'showPrivateExamsBtn'].every((id) => doc.getElementById(id).hidden === true) &&
+      doc.getElementById('showScoreHistoryBtn').hidden === false, 'U1-4c 学年平均・内申点・私立受験校の入力ボタンは出さず、「これまでの結果を見る」は出す');
     check_(homeCalls(sb).every((c) => c.action !== 'searchScoreEntryStudents' && c.action !== 'getActiveStudents'), 'U1-5 名簿・名前検索は一度も呼ばない');
     check_(sb.document.getElementById('backToSearchBtn').hidden === true, 'U1-6 「生徒選択に戻る」は出さない');
     sb.context.ScoreAppUi.backToSearch();
@@ -194,13 +201,23 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
     sb.context.ScoreAppUi.resetAll();
     await tick(10);
     check_(activeStep(sb) === 'tests', 'U1-8 保存後の「戻る」（resetAll）でも本人のテスト一覧に戻る');
-    const sub = await sb.context.ScoreApi.post('submitStudentScore', { studentId: 'S0001', testId: 'T1', english: '1' });
-    const sc = sb.fetchState.calls.filter((c) => c.action === 'submitStudentScore');
-    check_(sub.ok === true && sc.length === 1 && sc[0].payload.homeToken === HS && !('deviceKey' in sc[0].payload), 'U1-9 点数の保存もhomeTokenで送る（端末キーなし・自動再送なし）');
-    const s0 = sb.fetchState.calls.length;
+    // HOME-LINK-READ-ONLY: while a home link is active, every non-view action is refused in api.js BEFORE anything is sent
+    // (never sent without the token either, which would fall back to name selection on the normal URL).
+    const c0 = sb.fetchState.calls.length;
+    const refused = [];
+    for (const [fn, a, p] of [['post', 'submitStudentScore', { studentId: 'S0001', testId: 'T1', english: '1' }], ['post', 'saveScoreRank', { studentId: 'S0001', testId: 'T1', englishRank: '1' }],
+      ['post', 'saveGradeHistory', { studentId: 'S0001' }], ['post', 'saveSchoolGradeAverage', { studentId: 'S0001' }], ['read', 'listAvailableTests', { studentId: 'S0001' }],
+      ['read', 'getGradeHistory', { studentId: 'S0001' }], ['read', 'isAverageInputMember', { studentId: 'S0001' }], ['read', 'getSchoolGradeAverage', { studentId: 'S0001' }],
+      ['get', 'listAvailableTests', { studentId: 'S0001' }]]) {
+      refused.push(await sb.context.ScoreApi[fn](a, p));
+    }
+    check_(sb.fetchState.calls.length === c0 && refused.every((r) => r.ok === false && r.errorCode === 'HOME_READ_ONLY' && /確認だけ/.test(r.error)),
+      'U1-9 家庭用リンクでは保存・入力用のactionを送らない（リンクなしでの送信にも切り替えない）');
     await sb.context.ScoreApi.read('searchScoreEntryStudents', { keyword: '合成' });
-    const last = sb.fetchState.calls[sb.fetchState.calls.length - 1];
-    check_(sb.fetchState.calls.length === s0 + 1 && !('homeToken' in last.payload) && !('deviceKey' in last.payload), 'U1-10 家庭用リンクの対象外action（検索）にはリンクも端末キーも付けない');
+    check_(sb.fetchState.calls.length === c0 && sb.context.HomeAuth.isActive(), 'U1-10 家庭用リンクの対象外action（検索）も送らない（リンクは保持したまま）');
+    const hv = await sb.context.ScoreApi.read('getScoreHistory', { studentId: 'S0001' });
+    const hc = sb.fetchState.calls.filter((c) => c.action === 'getScoreHistory');
+    check_(hv.ok === true && hc.length === 1 && hc[0].payload.homeToken === HS && !('deviceKey' in hc[0].payload), 'U1-10b 閲覧（これまでの結果）はhomeTokenで送る（端末キーなし）');
     check_(sb.storageLog.every((x) => x.indexOf('set:') !== 0) && Object.keys(sb.store).length === 0, 'U1-11 リンクは保存しない（localStorageに何も書かない）');
     check_(sb.consoleLog.every((m) => m.indexOf('hs1_') === -1), 'U1-12 リンクをconsoleに出さない');
     check_(sb.context.HomeAuth.getToken() === HS, 'U1-13 （前提）メモリ上にだけ保持している');
@@ -235,12 +252,12 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
   {
     let revoked = false;
     const sb = loadSandbox(homeHandlers({
-      listAvailableTests: (p) => (!revoked && p.homeToken === HS ? { ok: true, tests: [] } : { ok: false, error: 'このリンクは使えません。', errorCode: 'HOME_ACCESS_DENIED' })
+      getScoreHistory: (p) => (!revoked && p.homeToken === HS ? { ok: true, history: [] } : { ok: false, error: 'このリンクは使えません。', errorCode: 'HOME_ACCESS_DENIED' })
     }), { hash: '#hs=' + HS });
     await tick(10);
-    check_(activeStep(sb) === 'tests', 'U5-0 （前提）本人のテスト一覧');
+    check_(activeStep(sb) === 'tests', 'U5-0 （前提）本人のメニュー');
     revoked = true;
-    sb.context.ScoreAppUi.backToSearch();
+    sb.context.ScoreAppUi.showScoreHistory(); // HOME-LINK-READ-ONLY: the menu sends no entry list now, so a view is the next call
     await tick(10);
     check_(activeStep(sb) === 'home' && !sb.context.HomeAuth.isActive() && /使えません/.test(sb.document.getElementById('homeMessage').textContent),
       'U5-1 途中で失効されたら、次の通信でリンクを忘れて「使えません」画面になる');
@@ -275,6 +292,16 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
     check_(activeStep(sb) === 'tests' && sb.document.getElementById('backToSearchBtn').hidden === false, 'U7-3 （回帰）教室端末では生徒を選ぶとテスト一覧へ進み、「生徒選択に戻る」を隠さない');
     sb.context.ScoreAppUi.backToSearch();
     check_(activeStep(sb) === 'search', 'U7-4 （回帰）教室端末の「生徒選択に戻る」は名前検索へ戻る');
+    // HOME-LINK-READ-ONLY: the normal URL (name selection) keeps every entry part.
+    const doc = sb.document;
+    doc.getElementById('studentList').children[0].click();
+    await tick(10);
+    check_(doc.getElementById('homeReadOnlyNotice').hidden === true && doc.getElementById('scoreEntryBlock').hidden === false && doc.getElementById('testList').hidden === false &&
+      doc.getElementById('testList').children.length === 1 && doc.getElementById('showGradeInputBtn').hidden === false &&
+      sb.fetchState.calls.some((c) => c.action === 'listAvailableTests' && !('homeToken' in c.payload)), 'U7-5 （回帰）通常URLは案内を出さず、テスト一覧・内申点入力をこれまでどおり出す');
+    const subByName = await sb.context.ScoreApi.post('submitStudentScore', { studentId: 'S0001', testId: 'T1', english: '1' });
+    const scByName = sb.fetchState.calls.filter((c) => c.action === 'submitStudentScore');
+    check_(subByName.ok === true && scByName.length === 1 && !('homeToken' in scByName[0].payload), 'U7-6 （回帰）通常URLの点数保存はこれまでどおり送る（リンクなし）');
   }
   {
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');

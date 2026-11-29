@@ -229,6 +229,7 @@ window.ScoreApi = (function () {
   // NET-2D: GETはtimeout(GET_TIMEOUT_MS)付きで送信し、正常なJSONとして解釈できなかった
   // 場合に限り、同じurl（常に元の/exec）へ最大1回だけ自動retryする。POSTには一切適用しない。
   function get(action, params, baseOverride) {
+    if (action !== 'ping' && homeRefuses_(action)) return homeRefusedResult_(); // HOME-LINK-READ-ONLY: only ping is sent
     var url = buildGetUrl(action, params, baseOverride);
     var requestId = generateRequestId_();
     return performGetWithRetry_(action, url, requestId);
@@ -239,13 +240,26 @@ window.ScoreApi = (function () {
   // SCORE-HOME-ACCESS-S3: while the page was opened from a per-student home link, the student's own actions send that link
   // token (homeToken). The roster search and the private exam (B3) actions never get the home token (the server would
   // refuse them anyway); B3 actions authenticate with their own accessToken in the payload.
-  var HOME_ACTIONS_ = ['verifyHomeAccess', 'listAvailableTests', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth',
-    'submitStudentScore', 'saveScoreRank', 'getGradeHistory', 'listGradeHistory', 'saveGradeHistory',
-    'isAverageInputMember', 'listAverageInputTests', 'getSchoolGradeAverage', 'saveSchoolGradeAverage',
+  // HOME-LINK-READ-ONLY (2026-11-29): the home link is read-only. Only the view actions below are sent with it (the server's
+  // HOME_ACCESS_ACTIONS_ + verifyHomeAccess + getStudentTargetSchoolsView). While a home link is active, any other action
+  // is refused here BEFORE anything is sent: it is never sent without the token either (that would silently fall back to
+  // name selection on the normal URL). The only exception is the GET ping (no personal data).
+  var HOME_ACTIONS_ = ['verifyHomeAccess', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory',
     'listStudentSchoolAverages', 'getStudentTargetSchoolsView'];
+  var HOME_READ_ONLY_CODE_ = 'HOME_READ_ONLY';
+  var HOME_READ_ONLY_MESSAGE_ = '家庭用リンクでは確認だけできます（入力・修正はできません）。';
 
   function homeActive_() {
     return !!(window.HomeAuth && typeof window.HomeAuth.isActive === 'function' && window.HomeAuth.isActive());
+  }
+
+  // true when the action must not be sent at all (a home link is active and the action is not one of its view actions).
+  function homeRefuses_(action) {
+    return homeActive_() && HOME_ACTIONS_.indexOf(action) === -1;
+  }
+
+  function homeRefusedResult_() {
+    return Promise.resolve({ ok: false, error: HOME_READ_ONLY_MESSAGE_, errorCode: HOME_READ_ONLY_CODE_ });
   }
 
   function usesHomeToken_(action) {
@@ -281,6 +295,7 @@ window.ScoreApi = (function () {
   // NET-2D: POSTはtimeout・retryとも一切追加しない（submitStudentScore等の非冪等な保存を
   // 含むため、通信失敗時の自動再送は常に禁止。fetch回数は常に1のまま、既存契約を完全維持）。
   function post(action, payload, baseOverride) {
+    if (homeRefuses_(action)) return homeRefusedResult_(); // HOME-LINK-READ-ONLY: refused before sending
     var ctx = { requestId: generateRequestId_(), action: action, method: 'POST' };
     return watchDeviceDenied_(action, postOnce_(action, payload, baseOverride, ctx));
   }
@@ -290,6 +305,7 @@ window.ScoreApi = (function () {
   // GET path's NET-2D behaviour: the request is cut off at GET_TIMEOUT_MS, and a reply that could not be read as JSON is
   // retried once. A JSON business response, including a device denial, is never retried.
   function read(action, params, baseOverride) {
+    if (homeRefuses_(action)) return homeRefusedResult_(); // HOME-LINK-READ-ONLY: refused before sending
     var requestId = generateRequestId_();
     function attempt(n) {
       var ctx = { requestId: requestId, action: action, method: 'POST', attempt: n, maxAttempts: GET_MAX_ATTEMPTS, timeoutMs: GET_TIMEOUT_MS };

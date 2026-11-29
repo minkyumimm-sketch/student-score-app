@@ -359,6 +359,7 @@
     if (targetBtn) targetBtn.hidden = !(isHomeMode_() && s.grade === '中3');
     var backToSearchBtn = document.getElementById('backToSearchBtn');
     if (backToSearchBtn) backToSearchBtn.hidden = isHomeMode_(); // SCORE-HOME-ACCESS-S3: no name search from a home link
+    if (applyHomeReadOnlyMenu_()) return; // HOME-LINK-READ-ONLY: a home link only shows results (no entry list is loaded)
     loadAvailableTests();
     checkAverageInputMember_(); // 通常点数入力(loadAvailableTests)とは独立して並行実行する
   }
@@ -376,6 +377,32 @@
         var averageButton = document.getElementById('showAverageInputBtn');
         if (averageButton) averageButton.hidden = !state.isAverageMember;
       });
+  }
+
+  // HOME-LINK-READ-ONLY (2026-11-29): from a home link (#hs=) the menu is for checking results only. Shows the notice and
+  // hides the entry parts (test entry list, grade-average / grade / private exam entry). On the normal URL it shows the
+  // entry block again (so switching back to name selection restores it). Returns true in home mode.
+  var HOME_READ_ONLY_HIDDEN_IDS_ = ['showAverageInputBtn', 'showGradeInputBtn', 'showPrivateExamsBtn'];
+  function applyHomeReadOnlyMenu_() {
+    var homeMode = isHomeMode_();
+    var notice = document.getElementById('homeReadOnlyNotice');
+    if (notice) notice.hidden = !homeMode;
+    ['scoreEntryBlock', 'testList'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = homeMode;
+    });
+    var gradeBtn = document.getElementById('showGradeInputBtn');
+    if (gradeBtn) gradeBtn.hidden = homeMode; // always shown on the normal URL (the other two are set by selectStudent)
+    if (!homeMode) return false;
+    HOME_READ_ONLY_HIDDEN_IDS_.forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.hidden = true;
+    });
+    state.availableTests = [];
+    var list = document.getElementById('testList');
+    if (list) list.innerHTML = '';
+    showMessage('testsMessage', '', '');
+    return true;
   }
 
   // ===== Step 2: 入力可能テスト一覧 =====
@@ -839,7 +866,19 @@
   // entered later). With the teacher's permission (entry.edit_granted) everything is editable once. The server enforces
   // the same rule; this only avoids showing inputs that would be rejected.
   var EDIT_LOCKED_HINT_ = '修正が必要な場合は先生に伝えてください。';
+  var HISTORY_RANK_HINT_ENTRY_ = '学年順位（任意・分かる教科だけ入力・訂正してください）';
+  var HISTORY_RANK_HINT_VIEW_ = '学年順位（登録されている順位です。空欄はまだ登録されていません）';
   function applyHistoryRankLock_(entry, showHint) {
+    // HOME-LINK-READ-ONLY: from a home link the ranks are shown only (every input disabled, no save button, no edit hint).
+    var rankHint = document.getElementById('historyRankHint');
+    if (isHomeMode_()) {
+      if (rankHint) rankHint.textContent = HISTORY_RANK_HINT_VIEW_;
+      HISTORY_RANK_FIELDS.forEach(function (f) { document.getElementById(f.id).disabled = true; });
+      document.getElementById('saveHistoryRankBtn').hidden = true;
+      if (showHint) showMessage('hdRankMessage', '', '');
+      return;
+    }
+    if (rankHint) rankHint.textContent = HISTORY_RANK_HINT_ENTRY_;
     var granted = !!(entry && entry.edit_granted === true);
     var allFilled = true;
     HISTORY_RANK_FIELDS.forEach(function (f) {
