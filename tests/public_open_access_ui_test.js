@@ -131,9 +131,11 @@ function loadSandbox(handlers, opts) {
     confirm: () => true,
     localStorage: localStorage
   };
+  // CLASSROOM-KEY (2026-11-29): classroom page of a registered browser by default (tests/classroom_test_env.js).
+  require('./classroom_test_env').install(sandbox, (typeof opts !== 'undefined' && opts) ? opts.classroomEnv : undefined);
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
-  ['config.js', 'device-auth.js', 'api.js', 'history-view.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
+  ['config.js', 'device-auth.js', 'classroom-auth.js', 'api.js', 'history-view.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
   return { context, document: document_, fetchState, consoleLog, store, storageLog, windowListeners };
 }
 const STEPS = ['device', 'home', 'search', 'tests', 'score', 'confirm', 'done', 'score-history', 'score-history-detail',
@@ -246,10 +248,12 @@ function openHandlers(extra) {
   {
     const sb = loadSandbox(openHandlers());
     await tick(6);
-    check_(activeStep(sb) === 'search' && !el(sb, 'step-device') && !el(sb, 'deviceKeyInput') && !el(sb, 'deviceUnregisterBtn'), 'O1-1 通常URLは名前検索から（端末登録画面・端末キー入力・登録解除ボタンは無い）');
+    check_(activeStep(sb) === 'search' && !el(sb, 'step-device') && !el(sb, 'deviceKeyInput') && !el(sb, 'deviceUnregisterBtn'), 'O1-1 （CLASSROOM-KEY: 登録済みの教室用ページ）名前検索から（旧S1の端末登録画面・端末キー入力・登録解除ボタンは無い）');
     await pick(sb, 0);
     const se = calls(sb, 'searchScoreEntryStudents');
-    check_(se.length === 1 && !('deviceKey' in se[0].payload) && !('homeToken' in se[0].payload), 'O1-2 名前検索は資格情報なしで送る');
+    // CLASSROOM-KEY (2026-11-29, spec change): the name search carries the browser's signed classroom session (and nothing else).
+    check_(se.length === 1 && !('deviceKey' in se[0].payload) && !('homeToken' in se[0].payload) &&
+      require('./classroom_test_env').verifySession(se[0].payload.classroomSession, 'searchScoreEntryStudents'), 'O1-2 名前検索は教室の署名付きセッションだけで送る（旧端末キー・生徒リンクなし）');
     check_(activeStep(sb) === 'tests' && el(sb, 'testsStudentLabel').textContent === '合成生徒A さん' && el(sb, 'backToSearchBtn').hidden === false, 'O1-3 名前を選ぶとその生徒の総合メニュー');
     check_(el(sb, 'showTargetSchoolsBtn').hidden === true, 'O1-4 名前選択では「志望校を見る」を出さない');
     check_(sb.storageLog.every((x) => x.indexOf('set:') !== 0), 'O1-5 何も保存しない（localStorageへの書込み0件）');

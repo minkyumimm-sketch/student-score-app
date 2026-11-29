@@ -225,101 +225,181 @@ window.ScoreApi = (function () {
 
   // 匿名fetch。credentialsは明示的に送らない（Googleログイン状態に依存しないことを
   // 通信PoCで確認済みの構成を維持するため）。redirectもbrowser標準挙動のまま。
-  // baseOverrideは省略可（省略時は既存どおりAPI_BASE_URL/productionを使う）。
   // NET-2D: GETはtimeout(GET_TIMEOUT_MS)付きで送信し、正常なJSONとして解釈できなかった
   // 場合に限り、同じurl（常に元の/exec）へ最大1回だけ自動retryする。POSTには一切適用しない。
+  // HOME-LINK-READ-ONLY: a GET never carries a credential, so while a student link is active only ping is sent by GET.
+  // (The app sends only ping by GET; any other GET reaches no data: the server answers POST_REQUIRED / unknown action.)
   function get(action, params, baseOverride) {
-    // HOME-LINK-READ-ONLY: a GET never carries the home token, so while a home link is active only ping is sent by GET
-    // (even a view action would go out without the link; the views use read() = POST with the token).
-    if (action !== 'ping' && homeActive_()) return homeRefusedResult_();
+    if (action !== 'ping' && homeActive_()) return Promise.resolve({ ok: false, errorCode: HOME_READ_ONLY_CODE_, error: HOME_READ_ONLY_MESSAGE_ });
     var url = buildGetUrl(action, params, baseOverride);
     var requestId = generateRequestId_();
     return performGetWithRetry_(action, url, requestId);
   }
 
-  // SCORE-OPEN-NAME-SELECT (2026-11-28): the classroom device key (S1) was retired. Normal requests carry no credential
-  // (name selection). A deviceKey field is never sent, even if a caller passes one.
-  // SCORE-HOME-ACCESS-S3: while the page was opened from a per-student home link, the student's own actions send that link
-  // token (homeToken). The roster search and the private exam (B3) actions never get the home token (the server would
-  // refuse them anyway); B3 actions authenticate with their own accessToken in the payload.
-  // HOME-LINK-READ-ONLY (2026-11-29): the home link is read-only. Only the view actions below are sent with it (the server's
-  // HOME_ACCESS_ACTIONS_ + verifyHomeAccess + getStudentTargetSchoolsView). While a home link is active, any other action
-  // is refused here BEFORE anything is sent: it is never sent without the token either (that would silently fall back to
-  // name selection on the normal URL). The only exception is the GET ping (no personal data).
+  // ===== Credentials (CLASSROOM-KEY / STUDENT-LINK-ENTRY, 2026-11-29) =====
+  // Every request carries AT MOST ONE credential, decided when the request starts:
+  //   - student link (HomeAuth, #hs=): homeToken. Only the link's view actions, plus the entry actions when the server
+  //     said the link is 'entry' (HomeAuth.canEnter). Anything else is refused here BEFORE sending, and is never sent
+  //     without the token (that would fall back to another credential).
+  //   - B3 private exam actions: their own accessToken in the payload (nothing else is added).
+  //   - classroom actions on the classroom page (window.SCORE_APP_PAGE === 'classroom') of a registered browser: a signed
+  //     classroomSession (ClassroomAuth). On the root page, or in a classroom tab that opened a link (enterLinkTab), they are
+  //     refused here (LINK_REQUIRED) and never sent with the stored classroom registration.
+  //   - registerClassroom: only the typed key (classroom page only).
+  // SCORE-OPEN-NAME-SELECT: a deviceKey field is never sent, even if a caller passes one.
   var HOME_ACTIONS_ = ['verifyHomeAccess', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory',
     'listStudentSchoolAverages', 'getStudentTargetSchoolsView'];
+  var HOME_ENTRY_ACTIONS_ = ['listAvailableTests', 'getGradeHistory', 'isAverageInputMember', 'listAverageInputTests',
+    'getSchoolGradeAverage', 'submitStudentScore', 'saveScoreRank', 'saveGradeHistory', 'saveSchoolGradeAverage'];
+  var CLASSROOM_ACTIONS_ = ['searchScoreEntryStudents', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory',
+    'listStudentSchoolAverages', 'checkClassroom'].concat(HOME_ENTRY_ACTIONS_);
+  var PRIVATE_EXAM_ACTIONS_ = ['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'];
   var HOME_READ_ONLY_CODE_ = 'HOME_READ_ONLY';
-  var HOME_READ_ONLY_MESSAGE_ = '家庭用リンクでは確認だけできます（入力・修正はできません）。';
+  var HOME_READ_ONLY_MESSAGE_ = 'このリンクでは確認だけできます（入力・修正はできません）。';
+  var HOME_NOT_ALLOWED_MESSAGE_ = 'この操作は生徒専用リンクではできません。';
+  var LINK_REQUIRED_RESULT_ = { ok: false, errorCode: 'LINK_REQUIRED', error: 'このページでは、先生から渡された生徒専用リンクを開いてください。' };
+  var NOT_REGISTERED_RESULT_ = { ok: false, errorCode: 'CLASSROOM_NOT_REGISTERED', error: 'この端末は教室用に登録されていません。先生に登録してもらってください。' };
+
+  var linkTab_ = false; // true once this tab opened a link (#hs= / #pe=); never reset in this page load
+  var epoch_ = 0; // increased by the app on every student switch / end of use / link change (see bumpEpoch)
 
   function homeActive_() {
     return !!(window.HomeAuth && typeof window.HomeAuth.isActive === 'function' && window.HomeAuth.isActive());
   }
-
-  // true when the action must not be sent at all (a home link is active and the action is not one of its view actions).
-  function homeRefuses_(action) {
-    return homeActive_() && HOME_ACTIONS_.indexOf(action) === -1;
+  function homeCanEnter_() {
+    return homeActive_() && typeof window.HomeAuth.canEnter === 'function' && window.HomeAuth.canEnter();
+  }
+  function classroomTab_() {
+    return window.SCORE_APP_PAGE === 'classroom' && !linkTab_;
+  }
+  function classroomRegistered_() {
+    return !!(window.ClassroomAuth && typeof window.ClassroomAuth.isRegistered === 'function' && window.ClassroomAuth.isRegistered());
   }
 
-  function homeRefusedResult_() {
-    return Promise.resolve({ ok: false, error: HOME_READ_ONLY_MESSAGE_, errorCode: HOME_READ_ONLY_CODE_ });
+  function plan_(action) {
+    if (action === 'ping') return { kind: 'none' };
+    if (homeActive_()) {
+      if (HOME_ACTIONS_.indexOf(action) !== -1 || (homeCanEnter_() && HOME_ENTRY_ACTIONS_.indexOf(action) !== -1)) {
+        return { kind: 'home', token: window.HomeAuth.getToken() };
+      }
+      var entryAction = HOME_ENTRY_ACTIONS_.indexOf(action) !== -1;
+      return { refuse: { ok: false, errorCode: HOME_READ_ONLY_CODE_, error: entryAction && !homeCanEnter_() ? HOME_READ_ONLY_MESSAGE_ : HOME_NOT_ALLOWED_MESSAGE_ } };
+    }
+    if (PRIVATE_EXAM_ACTIONS_.indexOf(action) !== -1) return { kind: 'privateExam' };
+    if (action === 'registerClassroom') return classroomTab_() ? { kind: 'register' } : { refuse: LINK_REQUIRED_RESULT_ };
+    if (CLASSROOM_ACTIONS_.indexOf(action) !== -1) {
+      if (!classroomTab_()) return { refuse: LINK_REQUIRED_RESULT_ };
+      if (!classroomRegistered_()) return { refuse: NOT_REGISTERED_RESULT_ };
+      return { kind: 'classroom' };
+    }
+    return { kind: 'none' }; // e.g. verifyHomeAccess without a link: sent without any credential, the server refuses it
   }
 
-  function usesHomeToken_(action) {
-    return homeActive_() && HOME_ACTIONS_.indexOf(action) !== -1;
+  // The request's context is fixed when it starts. A response that arrives after a student switch, end of use, a link
+  // change, or after the credential it used was dropped, is never handed to the caller (the promise stays pending), so it
+  // can't update the next student's screen, and its denial can't end the next session.
+  function context_(plan) {
+    return { epoch: epoch_, plan: plan, homeToken: plan.kind === 'home' ? plan.token : null };
+  }
+  function isStale_(c) {
+    if (c.epoch !== epoch_) return true;
+    if (c.plan.kind === 'home' && (!homeActive_() || window.HomeAuth.getToken() !== c.homeToken)) return true;
+    if (c.plan.kind === 'classroom' && (!classroomTab_() || !classroomRegistered_())) return true;
+    return false;
+  }
+  function pending_() {
+    return new Promise(function () {});
   }
 
-  function buildPostBody_(action, payload) {
+  function bodyObject_(action, payload, plan) {
     var body = Object.assign({ action: action }, payload || {});
     delete body.homeToken;
     delete body.deviceKey;
-    if (usesHomeToken_(action)) body.homeToken = window.HomeAuth.getToken();
-    return JSON.stringify(body);
+    delete body.classroomSession;
+    if (plan.kind !== 'privateExam') delete body.accessToken;
+    if (plan.kind !== 'register') delete body.classroomKey;
+    if (plan.kind === 'home') body.homeToken = plan.token;
+    return body;
   }
 
-  // A home-link request that the server refused lets HomeAuth forget the link. The result is still returned to the
-  // caller as-is (no retry).
-  function watchDeviceDenied_(action, promise) {
-    if (!usesHomeToken_(action)) return promise;
-    return promise.then(function (result) {
-      if (window.HomeAuth && window.HomeAuth.isDenied(result)) window.HomeAuth.handleDenied();
-      return result;
+  // A string for every kind except classroom (sent at once, as before); a Promise of the string for a signed request.
+  function buildBody_(action, payload, c) {
+    var body = bodyObject_(action, payload, c.plan);
+    if (c.plan.kind !== 'classroom') return JSON.stringify(body);
+    return window.ClassroomAuth.sign(action).then(function (session) {
+      body.classroomSession = session;
+      return JSON.stringify(body);
     });
   }
 
-  function postOnce_(action, payload, baseOverride, ctx, retryOpts) {
-    return normalizeResult_(fetch(baseOverride || baseUrl(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: buildPostBody_(action, payload)
-    }), ctx, retryOpts);
+  function afterResult_(c, result) {
+    if (isStale_(c)) return pending_();
+    if (c.plan.kind === 'home' && window.HomeAuth && window.HomeAuth.isDenied(result)) window.HomeAuth.handleDenied();
+    if (c.plan.kind === 'classroom' && window.ClassroomAuth && window.ClassroomAuth.isDenied(result)) window.ClassroomAuth.handleDenied();
+    return result;
   }
 
   // NET-2D: POSTはtimeout・retryとも一切追加しない（submitStudentScore等の非冪等な保存を
   // 含むため、通信失敗時の自動再送は常に禁止。fetch回数は常に1のまま、既存契約を完全維持）。
+  // CLASSROOM-KEY: a clock error of a save is not resent either; the offset is corrected and the server's message
+  // ("もう一度操作してください") is returned to the caller.
   function post(action, payload, baseOverride) {
-    if (homeRefuses_(action)) return homeRefusedResult_(); // HOME-LINK-READ-ONLY: refused before sending
+    var plan = plan_(action);
+    if (plan.refuse) return Promise.resolve(plan.refuse);
+    var c = context_(plan);
     var ctx = { requestId: generateRequestId_(), action: action, method: 'POST' };
-    return watchDeviceDenied_(action, postOnce_(action, payload, baseOverride, ctx));
+    var send = function (body) {
+      if (isStale_(c)) return pending_();
+      return normalizeResult_(fetch(baseOverride || baseUrl(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: body
+      }), ctx);
+    };
+    var built = buildBody_(action, payload, c);
+    var sent = typeof built === 'string' ? send(built) : built.then(send, function () { return NOT_REGISTERED_RESULT_; });
+    return sent.then(function (result) {
+      if (!isStale_(c) && c.plan.kind === 'classroom' && window.ClassroomAuth.isClockError(result)) window.ClassroomAuth.setServerTime(result.serverTime);
+      return afterResult_(c, result);
+    });
   }
 
   // SCORE-API-DEVICE-ACCESS-S1: the read-only actions that used to be GET (roster search, test list, score history,
   // feedback, growth, grade history, average-input reads) are POST (no data in URLs). They are read-only, so they keep the
   // GET path's NET-2D behaviour: the request is cut off at GET_TIMEOUT_MS, and a reply that could not be read as JSON is
-  // retried once. A JSON business response, including a device denial, is never retried.
+  // retried once. A JSON business response, including a denial, is never retried.
+  // CLASSROOM-KEY: a clock error is retried once with the corrected offset (read-only). A retry is not sent when the
+  // request became stale in the meantime (student switch, end of use, link change, credential dropped).
   function read(action, params, baseOverride) {
-    if (homeRefuses_(action)) return homeRefusedResult_(); // HOME-LINK-READ-ONLY: refused before sending
+    var plan = plan_(action);
+    if (plan.refuse) return Promise.resolve(plan.refuse);
+    var c = context_(plan);
     var requestId = generateRequestId_();
+    var clockRetried = false;
     function attempt(n) {
+      if (isStale_(c)) return pending_();
       var ctx = { requestId: requestId, action: action, method: 'POST', attempt: n, maxAttempts: GET_MAX_ATTEMPTS, timeoutMs: GET_TIMEOUT_MS };
-      var fetchPromise = postWithTimeout_(baseOverride || baseUrl(), buildPostBody_(action, params), GET_TIMEOUT_MS);
-      return normalizeResult_(fetchPromise, ctx, { classify: true }).then(function (outcome) {
+      var go = function (body) {
+        if (isStale_(c)) return pending_();
+        return normalizeResult_(postWithTimeout_(baseOverride || baseUrl(), body, GET_TIMEOUT_MS), ctx, { classify: true });
+      };
+      var built = buildBody_(action, params, c);
+      var sent = typeof built === 'string' ? go(built) : built.then(go, function () { return { result: NOT_REGISTERED_RESULT_, retryInfo: { shouldRetry: false } }; });
+      return sent.then(function (outcome) {
+        if (isStale_(c)) return pending_();
+        var result = outcome.result;
+        if (c.plan.kind === 'classroom' && window.ClassroomAuth.isClockError(result) && !clockRetried) {
+          clockRetried = true;
+          window.ClassroomAuth.setServerTime(result.serverTime);
+          return attempt(n);
+        }
         if (outcome.retryInfo.shouldRetry && n < GET_MAX_ATTEMPTS) {
           return delay_(GET_RETRY_DELAY_MS).then(function () { return attempt(n + 1); });
         }
-        return outcome.result;
+        return result;
       });
     }
-    return watchDeviceDenied_(action, attempt(1));
+    return attempt(1).then(function (result) { return afterResult_(c, result); });
   }
 
   function postWithTimeout_(url, body, timeoutMs) {
@@ -344,5 +424,19 @@ window.ScoreApi = (function () {
     return fetch(url, opts);
   }
 
-  return { get: get, post: post, read: read };
+  // The app increases the epoch whenever the screen moves to another person or credential (student switch, end of use,
+  // link start / end, classroom registration dropped). enterLinkTab: this tab opened a link; from now on it never uses
+  // the classroom registration (a reload of the classroom page without a link starts over).
+  function bumpEpoch() {
+    epoch_ += 1;
+  }
+  function enterLinkTab() {
+    linkTab_ = true;
+    epoch_ += 1;
+  }
+  function isLinkTab() {
+    return linkTab_;
+  }
+
+  return { get: get, post: post, read: read, bumpEpoch: bumpEpoch, enterLinkTab: enterLinkTab, isLinkTab: isLinkTab };
 })();

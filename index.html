@@ -4,19 +4,38 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>成績・進路管理</title>
-<link rel="stylesheet" href="style.css" />
+<link rel="stylesheet" href="style.css?v=20261130a" />
 </head>
 <body>
 <h1>成績・進路管理</h1>
 
+<!-- CLASSROOM-KEY (2026-11-29): this root page is the URL already given out. It opens only the student links
+     (#hs= 生徒専用リンク / #pe= 私立受験校の専用リンク). Without a link it shows step-moved. The classroom entry with the name
+     search is classroom/ (classroom/index.html = this file with the page marker 'classroom'; kept in sync by the tests). -->
+<div id="step-moved" class="step">
+  <h2 class="step-heading">ページが変わりました</h2>
+  <div class="hint">生徒の方：先生から渡された「生徒専用リンク」を開いてください（自分の成績の入力・確認ができます）。</div>
+  <div class="hint">教室の端末：先生が教室用のページを設定します。</div>
+</div>
+
+<!-- CLASSROOM-KEY: classroom page only. The teacher types the shared 10-character key once per browser. -->
+<div id="step-classroom-register" class="step">
+  <h2 class="step-heading">教室用の端末の登録</h2>
+  <div class="hint">先生が入力します。教室用キー（10文字。5文字ずつ区切っても、小文字でも入力できます）を入力してください。登録すると、このブラウザを閉じても登録は続きます。</div>
+  <input type="text" id="classroomKeyInput" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="24" placeholder="XXXXX-XXXXX" />
+  <button id="classroomRegisterBtn" class="big-button" onclick="ScoreAppUi.registerClassroom()">登録する</button>
+  <div id="classroomRegisterMessage" class="message"></div>
+</div>
+
 <!-- SCORE-HOME-ACCESS-S3: opened from a per-student home link (#hs=...). Only this student's own scores, ranks and grades.
      No name search, no other students. Shown while the link is being checked and when it can't be used. -->
-<div id="step-home" class="step">
+<div id="step-home" class="step active">
   <div id="homeMessage" class="message"></div>
+  <button id="classroomReturnBtn" class="big-button secondary" hidden onclick="ScoreAppUi.returnToClassroom()">教室用の画面に戻る</button>
 </div>
 
 <!-- SCORE-OPEN-NAME-SELECT (2026-11-28): the normal URL starts here (no device registration, key, PIN or login). -->
-<div id="step-search" class="step active">
+<div id="step-search" class="step">
   <div class="hint">名前を入力してください。</div>
   <input type="text" id="studentSearch" placeholder="氏名" oninput="ScoreAppUi.onStudentSearchInput()" />
   <div id="studentList" class="tap-list"></div>
@@ -28,6 +47,8 @@
   <!-- HOME-LINK-READ-ONLY (2026-11-29): from a home link (#hs=) this page is for checking results only. app.js hides the
        entry block and shows the notice instead (the server also refuses every write that carries a home link). -->
   <div id="homeReadOnlyNotice" class="hint" hidden>このページでは、成績・内申点・学年平均点・志望校を確認できます（入力・修正はできません）。</div>
+  <!-- STUDENT-LINK-ENTRY (2026-11-29): an 入力・閲覧可 student link. -->
+  <div id="homeEntryNotice" class="hint" hidden>自分の点数・順位・内申点を入力・確認できます（登録した内容を直すときは先生に伝えてください）。</div>
   <div id="scoreEntryBlock">
     <div class="menu-heading">点数・順位を入力</div>
     <div class="hint">受けたテストを選んでください。</div>
@@ -322,10 +343,12 @@
   <button class="big-button secondary done-exit-btn" id="doneExitBtn" onclick="ScoreAppUi.resetAll()">利用終了・生徒切替</button>
 </div>
 
-<script src="config.js"></script>
-<script src="device-auth.js"></script>
-<script src="api.js"></script>
-<script src="history-view.js"></script>
-<script src="app.js"></script>
+<script>window.SCORE_APP_PAGE = 'link';</script>
+<script src="config.js?v=20261130a"></script>
+<script src="device-auth.js?v=20261130a"></script>
+<script src="classroom-auth.js?v=20261130a"></script>
+<script src="api.js?v=20261130a"></script>
+<script src="history-view.js?v=20261130a"></script>
+<script src="app.js?v=20261130a"></script>
 </body>
 </html>

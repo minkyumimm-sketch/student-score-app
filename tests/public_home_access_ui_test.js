@@ -134,9 +134,11 @@ function loadSandbox(handlers, opts) {
     confirm: () => (o.confirm === undefined ? true : o.confirm),
     localStorage: localStorage
   };
+  // CLASSROOM-KEY (2026-11-29): classroom page of a registered browser by default (tests/classroom_test_env.js).
+  require('./classroom_test_env').install(sandbox, (typeof opts !== 'undefined' && opts) ? opts.classroomEnv : undefined);
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
-  ['config.js', 'device-auth.js', 'api.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
+  ['config.js', 'device-auth.js', 'classroom-auth.js', 'api.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
   return { context, document: document_, fetchState, consoleLog, store, storageLog, windowListeners };
 }
 const active = (sb) => { let r = null; ['device', 'search', 'tests', 'private-exams'].forEach((s) => { const el = sb.document.getElementById('step-' + s); if (el && el.classList.contains('active')) r = s; }); return r; };
@@ -282,18 +284,21 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
   {
     const sb = loadSandbox(homeHandlers(), { stored: KEY_A });
     await tick(10);
-    check_(activeStep(sb) === 'search' && !sb.context.HomeAuth.isActive(), 'U7-1 リンクなしの通常URLは名前検索から（旧キー保存済みのブラウザでも）');
+    check_(activeStep(sb) === 'search' && !sb.context.HomeAuth.isActive(), 'U7-1 リンクなしの教室用ページ（登録済み）は名前検索から（旧S1キー保存済みのブラウザでも）');
     await search(sb, '合成');
     const sc = sb.fetchState.calls.filter((c) => c.action === 'searchScoreEntryStudents');
     // SCORE-OPEN-NAME-SELECT (2026-11-28): the classroom device key was retired (spec change). The normal URL sends no credential.
-    check_(sc.length === 1 && !('deviceKey' in sc[0].payload) && !('homeToken' in sc[0].payload) && !(STORAGE_KEY in sb.store), 'U7-2 通常URLの通信は端末キーもhomeTokenも送らない（旧キーは削除）');
+    check_(sc.length === 1 && !('deviceKey' in sc[0].payload) && !('homeToken' in sc[0].payload) && !(STORAGE_KEY in sb.store) && require('./classroom_test_env').verifySession(sc[0].payload.classroomSession, 'searchScoreEntryStudents'), 'U7-2 教室用ページの通信は教室の署名付きセッションだけ（旧端末キーもhomeTokenも送らない（旧キーは削除）');
     sb.document.getElementById('studentList').children[0].click();
     await tick(10);
     check_(activeStep(sb) === 'tests' && sb.document.getElementById('backToSearchBtn').hidden === false, 'U7-3 （回帰）教室端末では生徒を選ぶとテスト一覧へ進み、「生徒選択に戻る」を隠さない');
     sb.context.ScoreAppUi.backToSearch();
-    check_(activeStep(sb) === 'search', 'U7-4 （回帰）教室端末の「生徒選択に戻る」は名前検索へ戻る');
-    // HOME-LINK-READ-ONLY: the normal URL (name selection) keeps every entry part.
+    // CLASSROOM-KEY (2026-11-29, spec change): 「利用終了・生徒切替」 also clears the previous person's search term and list.
+    check_(activeStep(sb) === 'search' && sb.document.getElementById('studentSearch').value === '' && sb.document.getElementById('studentList').children.length === 0,
+      'U7-4 （回帰）教室端末の「利用終了・生徒切替」は名前検索へ戻り、前の人の検索語・候補も消す');
+    // HOME-LINK-READ-ONLY: the classroom page (name selection) keeps every entry part.
     const doc = sb.document;
+    await search(sb, '合成');
     doc.getElementById('studentList').children[0].click();
     await tick(10);
     check_(doc.getElementById('homeReadOnlyNotice').hidden === true && doc.getElementById('scoreEntryBlock').hidden === false && doc.getElementById('testList').hidden === false &&
@@ -305,7 +310,7 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
   }
   {
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
-    check_(/<div id="step-home" class="step">/.test(html) && /id="homeMessage"/.test(html) && /id="backToSearchBtn"/.test(html), 'U8-1 index.htmlに家庭用リンク画面と「生徒選択に戻る」のidがある');
+    check_(/<div id="step-home" class="step( active)?">/.test(html) && /id="homeMessage"/.test(html) && /id="backToSearchBtn"/.test(html), 'U8-1 index.htmlに家庭用リンク画面と「生徒選択に戻る」のidがある');
     const da = fs.readFileSync(path.join(PUBLIC_DIR, 'device-auth.js'), 'utf8');
     const homePart = da.slice(da.indexOf('window.HomeAuth'));
     check_(homePart.length > 100 && !/localStorage|sessionStorage|document\.cookie|console\./.test(homePart.replace(/\/\/.*$/gm, '')), 'U8-2 HomeAuthはストレージ・cookie・consoleを使わない（メモリのみ）');

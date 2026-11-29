@@ -129,9 +129,11 @@ function loadSandbox(handlers, opts) {
     confirm: () => true,
     localStorage: localStorage
   };
+  // CLASSROOM-KEY (2026-11-29): classroom page of a registered browser by default (tests/classroom_test_env.js).
+  require('./classroom_test_env').install(sandbox, (typeof opts !== 'undefined' && opts) ? opts.classroomEnv : undefined);
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
-  ['config.js', 'device-auth.js', 'api.js', 'history-view.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
+  ['config.js', 'device-auth.js', 'classroom-auth.js', 'api.js', 'history-view.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
   return { context, document: document_, fetchState, consoleLog, store, storageLog, windowListeners };
 }
 const STEPS = ['device', 'home', 'search', 'tests', 'score', 'confirm', 'done', 'score-history', 'score-history-detail',
@@ -228,7 +230,8 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(/点数・順位を入力/.test(html) && /内申点（9教科評定）を入力する/.test(html) && /学年平均を登録する/.test(html) && /これまでの結果を見る/.test(html), 'T1-2 メニューの操作名（点数・順位／内申点／学年平均／これまでの結果）は残す');
     const app = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
     check_(['submitStudentScore', 'saveScoreRank', 'saveGradeHistory', 'saveSchoolGradeAverage', 'listGradeHistory', 'getRelativeGrowth', 'getScoreHistory'].every((a) => app.indexOf("'" + a + "'") !== -1), 'T1-3 API action名は変えない');
-    check_(/<script src="history-view\.js"><\/script>\s*<script src="app\.js"><\/script>/.test(html), 'T1-4 history-view.jsをapp.jsの前に読み込む');
+    // CLASSROOM-KEY (2026-11-29): the script tags carry a version query (?v=...) so a page never runs with older cached scripts.
+    check_(/<script src="history-view\.js(\?v=[0-9a-z]+)?"><\/script>\s*<script src="app\.js(\?v=[0-9a-z]+)?"><\/script>/.test(html), 'T1-4 history-view.jsをapp.jsの前に読み込む');
   }
 
   // ---- T2: 教室端末。点数保存 → 完了画面 → 「メニューに戻る」で同じ生徒の総合メニュー（最新のテスト一覧を取り直す）

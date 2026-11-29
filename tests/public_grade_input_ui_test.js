@@ -274,6 +274,8 @@ function loadSandbox(fetchHandlers) {
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout
   };
+  // CLASSROOM-KEY (2026-11-29): classroom page of a registered browser by default (tests/classroom_test_env.js).
+  require('./classroom_test_env').install(sandbox, (typeof opts !== 'undefined' && opts) ? opts.classroomEnv : undefined);
   sandbox.window = sandbox; // window===globalThis(このvmコンテキスト内)という実ブラウザの性質を再現する
   // SCORE-API-DEVICE-ACCESS-S1: start as a registered classroom tablet (synthetic key in a minimal localStorage).
   const s1Store = { 'scoreApp.deviceKey.v1': 'dv1_' + 'ef'.repeat(32) };
@@ -281,7 +283,7 @@ function loadSandbox(fetchHandlers) {
 
   const context = vm.createContext(sandbox);
   // SCORE-API-DEVICE-ACCESS-S1: device-auth.js is loaded like index.html does (before api.js).
-  ['config.js', 'device-auth.js', 'api.js', 'app.js'].forEach(function (file) {
+  ['config.js', 'device-auth.js', 'classroom-auth.js', 'api.js', 'app.js'].forEach(function (file) {
     const code = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
     vm.runInContext(code, context, { filename: file });
   });

@@ -19,10 +19,14 @@
 //   at once (app.js). It is kept only in memory here: nothing goes to localStorage, sessionStorage, cookies or the console.
 //   A reload or leaving the page forgets it (opening the link again starts over).
 // - It is sent only in POST bodies (homeToken), never together with a device key.
+// STUDENT-LINK-ENTRY (2026-11-29, teacher wording 「生徒専用リンク」): the server tells the permission of the link in
+// verifyHomeAccess (access: 'entry' = 入力・閲覧可 / 'view' = 閲覧のみ). Until the server says 'entry' (and for any other
+// value, or an older server without the field) the link is treated as 'view'. The server checks it again on every request.
 window.HomeAuth = (function () {
   var TOKEN_PATTERN = /^hs1_[0-9a-f]{64}$/;
   var DENIED_CODE = 'HOME_ACCESS_DENIED';
   var memoryToken = null;
+  var memoryAccess = 'view';
   var deniedHandler = null;
 
   function isValidToken(token) {
@@ -31,6 +35,7 @@ window.HomeAuth = (function () {
   function setToken(token) {
     if (!isValidToken(token)) return false;
     memoryToken = token;
+    memoryAccess = 'view';
     return true;
   }
   function getToken() {
@@ -41,6 +46,16 @@ window.HomeAuth = (function () {
   }
   function clear() {
     memoryToken = null;
+    memoryAccess = 'view';
+  }
+  function setAccess(access) {
+    memoryAccess = (memoryToken && access === 'entry') ? 'entry' : 'view';
+  }
+  function getAccess() {
+    return memoryToken ? memoryAccess : null;
+  }
+  function canEnter() {
+    return !!memoryToken && memoryAccess === 'entry';
   }
   function isDenied(result) {
     return !!(result && result.ok === false && result.errorCode === DENIED_CODE);
@@ -55,5 +70,6 @@ window.HomeAuth = (function () {
     deniedHandler = fn;
   }
 
-  return { isValidToken: isValidToken, setToken: setToken, getToken: getToken, isActive: isActive, clear: clear, isDenied: isDenied, handleDenied: handleDenied, onDenied: onDenied };
+  return { isValidToken: isValidToken, setToken: setToken, getToken: getToken, isActive: isActive, clear: clear, isDenied: isDenied, handleDenied: handleDenied, onDenied: onDenied,
+    setAccess: setAccess, getAccess: getAccess, canEnter: canEnter };
 })();

@@ -134,9 +134,11 @@ function loadSandbox(handlers, opts) {
     confirm: () => (o.confirm === undefined ? true : o.confirm),
     localStorage: localStorage
   };
+  // CLASSROOM-KEY (2026-11-29): classroom page of a registered browser by default (tests/classroom_test_env.js).
+  require('./classroom_test_env').install(sandbox, (typeof opts !== 'undefined' && opts) ? opts.classroomEnv : undefined);
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
-  ['config.js', 'device-auth.js', 'api.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
+  ['config.js', 'device-auth.js', 'classroom-auth.js', 'api.js', 'app.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'), context, { filename: f }));
   return { context, document: document_, fetchState, consoleLog, store, storageLog };
 }
 const active = (sb) => { let r = null; ['device', 'search', 'tests', 'private-exams'].forEach((s) => { const el = sb.document.getElementById('step-' + s); if (el && el.classList.contains('active')) r = s; }); return r; };

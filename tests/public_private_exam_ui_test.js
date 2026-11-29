@@ -312,6 +312,8 @@ function loadSandbox(fetchHandlers, opts) {
     localStorage: makeStorageSpy(storageLog, 'localStorage'),
     sessionStorage: makeStorageSpy(storageLog, 'sessionStorage')
   };
+  // CLASSROOM-KEY (2026-11-29): classroom page of a registered browser by default (tests/classroom_test_env.js).
+  require('./classroom_test_env').install(sandbox, (typeof opts !== 'undefined' && opts) ? opts.classroomEnv : undefined);
   sandbox.window = sandbox;
   // SCORE-API-DEVICE-ACCESS-S1: start as a registered classroom tablet unless the case says otherwise (seeded directly into
   // the spy's backing data, so it is not logged as an app.js storage access). opts.unregisteredDevice tests the B3 link on an
@@ -320,7 +322,7 @@ function loadSandbox(fetchHandlers, opts) {
 
   const context = vm.createContext(sandbox);
   // SCORE-API-DEVICE-ACCESS-S1: device-auth.js is loaded like index.html does (before api.js).
-  ['config.js', 'device-auth.js', 'api.js', 'app.js'].forEach(function (file) {
+  ['config.js', 'device-auth.js', 'classroom-auth.js', 'api.js', 'app.js'].forEach(function (file) {
     const code = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
     vm.runInContext(code, context, { filename: file });
   });
@@ -725,11 +727,15 @@ async function runPrivateExamTests() {
     const sb = loadSandbox(peHandlers(be));
     await openPrivateExams(sb, G3);
     sb.context.ScoreAppUi.resetAll();
-    await selectFirstSearchResult_(sb, G3B.displayName);
+    // CLASSROOM-KEY (2026-11-29, spec change): a tab that opened a link uses only that link. Even on the classroom page of a
+    // registered browser it does not fall back to the name search (nor sends one), and the link's right does not remain.
+    const searchBefore = calls(sb, 'searchScoreEntryStudents').length;
+    const refusedSearch = await sb.context.ScoreApi.read('searchScoreEntryStudents', { keyword: '合成' });
     sb.context.ScoreAppUi.showPrivateExams();
     await tick(8);
-    check_(calls(sb, 'listStudentPrivateExams').length === 1 && cards(sb).length === 0 && /専用リンクで開いてください/.test(el(sb, 'privateExamsMessage').textContent),
-      'PE-L5 リンクで使った後に氏名検索で別の生徒を選んでも、前のリンクの権限は残らない');
+    check_(calls(sb, 'listStudentPrivateExams').length === 1 && cards(sb).length === 0 && active(sb, 'home') && !active(sb, 'search') &&
+      refusedSearch.ok === false && refusedSearch.errorCode === 'LINK_REQUIRED' && calls(sb, 'searchScoreEntryStudents').length === searchBefore,
+      'PE-L5 リンクで使った後は、このタブで氏名検索に切り替わらず（教室の登録も使わない）、前のリンクの権限も残らない');
   }
   {
     const be = makeBackend();
@@ -755,10 +761,16 @@ async function runPrivateExamTests() {
     sb.fire('pagehide');
     const tok = TOKENS.S0001;
     const leaked = sb.storageLog.concat(sb.consoleLog).filter((m) => m.indexOf(tok) !== -1 || m.indexOf(tok.slice(4, 20)) !== -1);
-    check_(leaked.length === 0 && sb.storageLog.filter((m) => /setItem|cookie\.set/.test(m)).length === 0, 'PE-L7 トークンをlocalStorage・sessionStorage・Cookie・consoleへ出さない（診断ログ発生時も）');
+    // CLASSROOM-KEY (2026-11-29): the only item written is the per-tab flag "this tab opened a link" (sessionStorage, value 1,
+    // no credential), so a reload does not silently return to the classroom screen.
+    check_(leaked.length === 0 && sb.storageLog.filter((m) => /setItem|cookie\.set/.test(m)).every((m) => m === 'sessionStorage.setItem:scoreApp.linkTab.v1=1'),
+      'PE-L7 トークンをlocalStorage・sessionStorage・Cookie・consoleへ出さない（診断ログ発生時も。書くのはタブの「リンクを開いた」印だけ）');
     check_(sb.consoleLog.length > 0, 'PE-L7b（前提）通信エラー時の診断ログは出ている（その中にもトークンなし）');
     const code = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8').replace(/\/\/.*$/gm, '');
-    check_(!/localStorage|sessionStorage|document\.cookie/.test(code), 'PE-L8 app.jsはlocalStorage・sessionStorage・Cookieを使わない（静的確認）');
+    const ssKeys = Array.from(new Set((code.match(/sessionStorage\.\w+\(([A-Z_]+)/g) || []).map((m) => m.replace(/.*\(/, ''))));
+    check_(!/localStorage|document\.cookie/.test(code) && JSON.stringify(ssKeys) === JSON.stringify(['LINK_TAB_FLAG_']) && /var LINK_TAB_FLAG_ = 'scoreApp\.linkTab\.v1';/.test(code) &&
+      /sessionStorage\.setItem\(LINK_TAB_FLAG_, '1'\)/.test(code),
+      'PE-L8 app.jsはlocalStorage・Cookieを使わず、sessionStorageはタブの「リンクを開いた」印（値1）だけ（静的確認）');
     const apiCode = fs.readFileSync(path.join(PUBLIC_DIR, 'api.js'), 'utf8');
     check_(/var ctx = \{ requestId: generateRequestId_\(\), action: action, method: 'POST' \};/.test(apiCode), 'PE-L9 api.jsのPOST診断ログはaction名だけ（本文＝トークンを含めない）');
   }

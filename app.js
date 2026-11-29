@@ -119,6 +119,23 @@
   var searchTimer = null;
   // SCORE-OPEN-NAME-SELECT: true once this page was opened from a link (#hs= or #pe=). See goToStep.
   var linkPageMode_ = false;
+  // CLASSROOM-KEY (2026-11-29): which entry page this is (set by the page's HTML before the scripts):
+  //   'classroom' (classroom/index.html): name search for a browser registered with the shared classroom key.
+  //   anything else (the root index.html = the URL already given out): ONLY the student links (#hs= / #pe=); without a
+  //   link it shows a notice (step-moved). The root page never uses a classroom registration.
+  var PAGE_ = window.SCORE_APP_PAGE === 'classroom' ? 'classroom' : 'link';
+  // Per tab (sessionStorage, no credential): this tab opened a link. A reload then shows a notice instead of silently
+  // going back to the classroom screen with the stored classroom registration.
+  var LINK_TAB_FLAG_ = 'scoreApp.linkTab.v1';
+  function markLinkTab_() {
+    try { window.sessionStorage.setItem(LINK_TAB_FLAG_, '1'); } catch (e) { /* storage blocked: the current load is still guarded */ }
+  }
+  function wasLinkTab_() {
+    try { return window.sessionStorage.getItem(LINK_TAB_FLAG_) === '1'; } catch (e) { return false; }
+  }
+  function clearLinkTab_() {
+    try { window.sessionStorage.removeItem(LINK_TAB_FLAG_); } catch (e) { /* nothing stored */ }
+  }
   // SCORE-HISTORY-VIEW-1: 内申点・学年平均点タブの読み込み番号。生徒切替・タブ切替・画面離脱のたびに増やし、
   // 遅れて返った古い応答（前の生徒・前のタブ）を画面へ反映しない。
   var historyViewSeq_ = 0;
@@ -165,6 +182,19 @@
       return;
     }
     startTopCandidatePreload_(topId);
+  }
+
+  // CLASSROOM-KEY: the screen moves to another person or credential. Requests started before never update the screen
+  // (api.js keeps their promises pending), so buttons they disabled are released here and the preloaded list is dropped.
+  var BUSY_BUTTON_IDS_ = ['submitScoreBtn', 'saveHistoryRankBtn', 'submitAverageBtn', 'gradeSelectNextBtn', 'gradeConfirmSaveBtn',
+    'gradeConfirmBackBtn', 'gradeConfirmRecheckBtn'];
+  var BUSY_MESSAGE_IDS_ = ['confirmMessage', 'hdRankMessage', 'avgConfirmMessage', 'gradeSelectMessage', 'gradeConfirmMessage', 'testsMessage'];
+  function newRequestEpoch_() {
+    if (window.ScoreApi && typeof window.ScoreApi.bumpEpoch === 'function') window.ScoreApi.bumpEpoch();
+    clearTimeout(searchTimer);
+    topCandidatePreload_ = null;
+    BUSY_BUTTON_IDS_.forEach(function (id) { var b = document.getElementById(id); if (b) b.disabled = false; });
+    BUSY_MESSAGE_IDS_.forEach(function (id) { if (document.getElementById(id)) showMessage(id, '', ''); });
   }
 
   function resetStudentDependentState_() {
@@ -287,6 +317,12 @@
   function goToStep(name) {
     var homeMode = isHomeMode_();
     if (homeMode && name === 'search') name = 'home';
+    // CLASSROOM-KEY: the name search exists only on the classroom page of a registered browser.
+    if (name === 'search' && !linkPageMode_ && !homeMode) {
+      if (PAGE_ !== 'classroom') name = 'moved';
+      else if (!(window.ClassroomAuth && window.ClassroomAuth.isRegistered())) name = 'classroom-register';
+    }
+    if (!document.getElementById('step-' + name)) name = 'home'; // an older cached index.html without the new steps
     if (linkPageMode_ && !homeMode && name !== 'private-exams' && name !== 'home') {
       name = 'home';
       var msg = document.getElementById('homeMessage');
@@ -295,7 +331,12 @@
     state.currentStep = name;
     document.querySelectorAll('.step').forEach(function (el) { el.classList.remove('active'); });
     document.getElementById('step-' + name).classList.add('active');
+    // CLASSROOM-KEY: on the classroom page, a tab that opened a link offers the explicit way back (a clean reload).
+    var back = document.getElementById('classroomReturnBtn');
+    if (back) back.hidden = !(PAGE_ === 'classroom' && name === 'home' && (linkPageMode_ || wasLinkTab_()) && !homeMode);
+    if (name === 'moved' && !document.getElementById('step-moved')) showMessage('homeMessage', '', MOVED_MESSAGE_);
   }
+  var MOVED_MESSAGE_ = 'このページは変わりました。生徒の方は、先生から渡された「生徒専用リンク」を開いてください。教室の端末は、先生が教室用のページを設定します。';
 
   function showMessage(elId, type, text) {
     var el = document.getElementById(elId);
@@ -353,7 +394,8 @@
     state.selectedStudent = s;
     resetStudentDependentState_();
     document.getElementById('testsStudentLabel').textContent = s.displayName + ' さん';
-    document.getElementById('showPrivateExamsBtn').hidden = !isPrivateExamGrade_(s.grade);
+    // B3 (private exams) has its own link: never offered from a student link.
+    document.getElementById('showPrivateExamsBtn').hidden = !isPrivateExamGrade_(s.grade) || isHomeMode_();
     // EXAM-GUIDANCE-STUDENT-VIEW: 志望校は家庭用リンクの中3本人だけ（名前選択では出さない。サーバーもリンクを必須にしている）。
     var targetBtn = document.getElementById('showTargetSchoolsBtn');
     if (targetBtn) targetBtn.hidden = !(isHomeMode_() && s.grade === '中3');
@@ -383,8 +425,12 @@
   // hides the entry parts (test entry list, grade-average / grade / private exam entry). On the normal URL it shows the
   // entry block again (so switching back to name selection restores it). Returns true in home mode.
   var HOME_READ_ONLY_HIDDEN_IDS_ = ['showAverageInputBtn', 'showGradeInputBtn', 'showPrivateExamsBtn'];
+  // STUDENT-LINK-ENTRY (2026-11-29): only a 閲覧のみ link (the server said access 'view') gets the read-only menu. An
+  // 入力・閲覧可 link gets the classroom's entry menu for the student's own records (without the name search / B3).
   function applyHomeReadOnlyMenu_() {
-    var homeMode = isHomeMode_();
+    var entryNotice = document.getElementById('homeEntryNotice');
+    if (entryNotice) entryNotice.hidden = !(isHomeMode_() && homeCanEnter_());
+    var homeMode = isHomeMode_() && !homeCanEnter_();
     var notice = document.getElementById('homeReadOnlyNotice');
     if (notice) notice.hidden = !homeMode;
     ['scoreEntryBlock', 'testList'].forEach(function (id) {
@@ -869,9 +915,10 @@
   var HISTORY_RANK_HINT_ENTRY_ = '学年順位（任意・分かる教科だけ入力・訂正してください）';
   var HISTORY_RANK_HINT_VIEW_ = '学年順位（登録されている順位です。空欄はまだ登録されていません）';
   function applyHistoryRankLock_(entry, showHint) {
-    // HOME-LINK-READ-ONLY: from a home link the ranks are shown only (every input disabled, no save button, no edit hint).
+    // HOME-LINK-READ-ONLY: from a 閲覧のみ link the ranks are shown only (every input disabled, no save button, no edit hint).
+    // STUDENT-LINK-ENTRY: an 入力・閲覧可 link follows the classroom's rules below (blank ranks can be filled, S2 lock).
     var rankHint = document.getElementById('historyRankHint');
-    if (isHomeMode_()) {
+    if (isHomeMode_() && !homeCanEnter_()) {
       if (rankHint) rankHint.textContent = HISTORY_RANK_HINT_VIEW_;
       HISTORY_RANK_FIELDS.forEach(function (f) { document.getElementById(f.id).disabled = true; });
       document.getElementById('saveHistoryRankBtn').hidden = true;
@@ -1648,7 +1695,7 @@
   function startPrivateExamLinkSession_() {
     var link = takePrivateExamLinkFromUrl_();
     if (!link.present) return false;
-    linkPageMode_ = true; // SCORE-OPEN-NAME-SELECT: this page never falls back to the name search
+    enterLinkTab_(); // SCORE-OPEN-NAME-SELECT / CLASSROOM-KEY: never the name search or the classroom registration in this tab
     showMessage('homeMessage', '', '');
     resetStudentDependentState_(); // also calls clearPrivateExamAccess_
     clearHomeAccess_(); // SCORE-HOME-ACCESS-S3: the B3 link is a separate credential; do not keep a home link alongside it
@@ -2148,12 +2195,11 @@
 
   // ===== 戻る操作 =====
 
+  // CLASSROOM-KEY (2026-11-29, 「利用終了・生徒切替」): the previous person's screens, preloaded data, unsent input and late
+  // responses are discarded (the classroom registration of the browser stays). The search term and candidate list are
+  // cleared too (they were typed by the previous person; UX-INPUT-2 used to keep them).
   function backToSearch() {
-    resetStudentDependentState_();
-    state.selectedStudent = null;
-    if (returnToHomeStudent_()) return; // SCORE-HOME-ACCESS-S3
-    goToStep('search');
-    focusStudentSearch_(); // UX-INPUT-2: 検索語・候補はこれまでどおり保持したまま、focusだけ当てる。
+    resetAll();
   }
 
   function backToTests() {
@@ -2168,6 +2214,7 @@
   }
 
   function resetAll() {
+    newRequestEpoch_(); // CLASSROOM-KEY: late responses of the previous person never reach the next screen
     resetStudentDependentState_();
     state.selectedStudent = null;
     document.getElementById('studentSearch').value = '';
@@ -2182,6 +2229,10 @@
     // 明示的にクリアする（resetStudentDependentState_で既にstate/DOMともクリア済みだが、
     // Phase 2Aと同様に防御的に行う）。
     document.getElementById('historyList').innerHTML = '';
+    // unsent input of the previous person (ranks, grade averages; the grade form is cleared by resetStudentDependentState_)
+    RANK_FIELDS.forEach(function (f) { var e = document.getElementById(f.id); if (e) e.value = ''; });
+    SUBJECT_KEYS.forEach(function (key) { var e = document.getElementById('avg_' + key); if (e) e.value = ''; });
+    HISTORY_RANK_FIELDS.forEach(function (f) { var e = document.getElementById(f.id); if (e) e.value = ''; });
     if (returnToHomeStudent_()) return; // SCORE-HOME-ACCESS-S3: a home link goes back to the same student's tests
     goToStep('search');
     focusStudentSearch_(); // UX-INPUT-2: 検索語・候補のclearはこれまでどおり維持したうえでfocusを当てる。
@@ -2200,6 +2251,17 @@
 
   function isHomeMode_() {
     return !!(window.HomeAuth && typeof window.HomeAuth.isActive === 'function' && window.HomeAuth.isActive());
+  }
+  // STUDENT-LINK-ENTRY: true only when the server said this link is 入力・閲覧可 (verifyHomeAccess access 'entry').
+  function homeCanEnter_() {
+    return isHomeMode_() && typeof window.HomeAuth.canEnter === 'function' && window.HomeAuth.canEnter();
+  }
+  // CLASSROOM-KEY: a link (#hs= / #pe=) was opened in this tab: never use the classroom registration in it again.
+  function enterLinkTab_() {
+    linkPageMode_ = true;
+    markLinkTab_();
+    if (window.ScoreApi && typeof window.ScoreApi.enterLinkTab === 'function') window.ScoreApi.enterLinkTab();
+    newRequestEpoch_();
   }
 
   function clearHomeAccess_() {
@@ -2241,7 +2303,7 @@
   function startHomeLinkSession_() {
     var link = takeHomeLinkFromUrl_();
     if (!link.present) return false;
-    linkPageMode_ = true; // SCORE-OPEN-NAME-SELECT: an invalid / revoked link ends here (no switch to the name search)
+    enterLinkTab_(); // SCORE-OPEN-NAME-SELECT / CLASSROOM-KEY: an invalid / revoked link ends here (no name search, no classroom)
     resetStudentDependentState_();
     clearHomeAccess_();
     state.selectedStudent = null;
@@ -2263,6 +2325,7 @@
         return;
       }
       homeStudent_ = { studentId: String(result.student.studentId), displayName: String(result.student.displayName || ''), grade: String(result.student.grade || '') };
+      window.HomeAuth.setAccess(result.access); // STUDENT-LINK-ENTRY: 'entry' only when the server says so
       showMessage('homeMessage', '', '');
       returnToHomeStudent_();
     });
@@ -2271,11 +2334,101 @@
 
   // The server refused the home link (revoked, reissued, expired, ...). HomeAuth already forgot it.
   function handleHomeDenied_() {
+    newRequestEpoch_();
     resetStudentDependentState_();
     state.selectedStudent = null;
     homeStudent_ = null;
     homeVerifySeq_++;
     showHomeStep_('error', HOME_LINK_DENIED_MESSAGE_);
+  }
+
+  // ===== CLASSROOM-KEY (2026-11-29): 教室用の端末の登録（classroom/ のページだけ） =====
+  // The teacher types the shared key once per browser. The key goes only into the registerClassroom POST and is removed
+  // from the input at once (never stored or resent); ClassroomAuth keeps a non-extractable signing key in IndexedDB.
+  var CLASSROOM_DENIED_MESSAGE_ = 'この端末の教室用の登録が無効になりました（先生が教室用キーを更新・失効したため）。先生に新しいキーで登録してもらってください。';
+  var classroomRegisterBusy_ = false;
+  function showClassroomRegister_(type, text) {
+    goToStep('classroom-register');
+    if (document.getElementById('classroomRegisterMessage')) showMessage('classroomRegisterMessage', type, text);
+    var input = document.getElementById('classroomKeyInput');
+    if (input) input.focus();
+  }
+
+  function registerClassroom() {
+    if (PAGE_ !== 'classroom' || linkPageMode_ || classroomRegisterBusy_ || !window.ClassroomAuth) return;
+    var input = document.getElementById('classroomKeyInput');
+    var btn = document.getElementById('classroomRegisterBtn');
+    var typed = input ? input.value : '';
+    if (input) input.value = ''; // the key is not kept on the screen
+    classroomRegisterBusy_ = true;
+    if (btn) btn.disabled = true;
+    showMessage('classroomRegisterMessage', 'info', '登録中…');
+    window.ClassroomAuth.register(typed).then(function (result) {
+      typed = null;
+      classroomRegisterBusy_ = false;
+      if (btn) btn.disabled = false;
+      if (linkPageMode_) return; // a link was opened meanwhile: this tab stays a link tab
+      if (!result || result.ok !== true) {
+        showMessage('classroomRegisterMessage', 'error', (result && result.error) || '登録できませんでした。');
+        return;
+      }
+      showMessage('classroomRegisterMessage', '', '');
+      newRequestEpoch_();
+      goToStep('search');
+      focusStudentSearch_();
+    });
+  }
+
+  // The server refused the classroom session (key reissued / revoked). ClassroomAuth already forgot the registration.
+  function handleClassroomDenied_() {
+    if (PAGE_ !== 'classroom' || linkPageMode_) return;
+    resetAll();
+    showClassroomRegister_('error', CLASSROOM_DENIED_MESSAGE_);
+  }
+
+  // A classroom tab that showed a link: the teacher explicitly goes back to the classroom screen (clean reload).
+  function returnToClassroom() {
+    clearLinkTab_();
+    try {
+      window.location.replace(window.location.pathname + window.location.search);
+    } catch (e) {
+      window.location.hash = '';
+      window.location.reload();
+    }
+  }
+
+  // Without a link: the classroom page starts at the name search of a registered browser (or the registration); the root
+  // page shows the notice. A tab that had opened a link shows the end notice after a reload (no automatic return).
+  function startPlainPage_() {
+    if (wasLinkTab_()) {
+      linkPageMode_ = true;
+      if (window.ScoreApi && typeof window.ScoreApi.enterLinkTab === 'function') window.ScoreApi.enterLinkTab();
+      showMessage('homeMessage', '', LINK_ENDED_MESSAGE_ + (PAGE_ === 'classroom' ? ' 教室で使う場合は「教室用の画面に戻る」を押してください。' : ' 続けて使う場合は、もう一度リンクを開いてください。'));
+      goToStep('home');
+      return;
+    }
+    if (PAGE_ !== 'classroom') {
+      goToStep('moved');
+      return;
+    }
+    if (!window.ClassroomAuth) { showMessage('homeMessage', 'error', '読み込みに失敗しました。ページを再読み込みしてください。'); goToStep('home'); return; }
+    window.ClassroomAuth.init();
+    showMessage('homeMessage', 'info', '確認中…');
+    goToStep('home');
+    window.ClassroomAuth.whenReady(function (status) {
+      if (linkPageMode_) return; // a link was opened meanwhile
+      showMessage('homeMessage', '', '');
+      if (status === 'registered') {
+        goToStep('search');
+        focusStudentSearch_();
+        return;
+      }
+      if (status === 'unsupported') {
+        showClassroomRegister_('error', 'このブラウザでは教室用の登録を保存できません。別のブラウザ（Chrome・Safari・Edgeの最新版）で開いてください。');
+        return;
+      }
+      showClassroomRegister_('', '');
+    });
   }
 
   // PERF-3B: ページ読み込み直後に、Spreadsheetへ一切アクセスしない軽量なping action
@@ -2338,15 +2491,18 @@
   applyScoreInputRange_();
   populateGradeYearOptions_();
   warmUpApi_();
-  focusStudentSearch_();
+  // UX-INPUT-2: the search field gets the focus when the search screen is shown (startPlainPage_; CLASSROOM-KEY: on the
+  // classroom page only, after the stored registration was found).
   setupScoreFieldEnterNavigation_();
   // EXAM-GUIDANCE-PHASE3C-2: if opened from a per-student link (#pe=...), go straight to the private exam screen.
   // Otherwise: a registered device starts at the name search, an unregistered one at the registration step.
   // SCORE-HOME-ACCESS-S3: a home link (#hs=...) goes straight to that student's own screens.
   if (window.HomeAuth) window.HomeAuth.onDenied(handleHomeDenied_);
-  // SCORE-OPEN-NAME-SELECT: without a link, the normal URL starts at the name search (no device registration).
+  if (window.ClassroomAuth && typeof window.ClassroomAuth.onDenied === 'function') window.ClassroomAuth.onDenied(handleClassroomDenied_);
+  // CLASSROOM-KEY: without a link, the classroom page starts at the name search of a registered browser (otherwise the
+  // registration step), and the root page shows the notice (startPlainPage_).
   if (!startPrivateExamLinkSession_() && !startHomeLinkSession_()) {
-    goToStep('search');
+    startPlainPage_();
   }
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('hashchange', function () { if (!startPrivateExamLinkSession_()) startHomeLinkSession_(); });
@@ -2363,6 +2519,8 @@
   }
 
   window.ScoreAppUi = {
+    registerClassroom: registerClassroom, // CLASSROOM-KEY
+    returnToClassroom: returnToClassroom, // CLASSROOM-KEY
     completePrivateExams: completePrivateExams, // SCORE-EDIT-LOCK-S2
     onStudentSearchInput: onStudentSearchInput,
     goToConfirm: goToConfirm,
