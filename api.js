@@ -229,7 +229,9 @@ window.ScoreApi = (function () {
   // NET-2D: GETはtimeout(GET_TIMEOUT_MS)付きで送信し、正常なJSONとして解釈できなかった
   // 場合に限り、同じurl（常に元の/exec）へ最大1回だけ自動retryする。POSTには一切適用しない。
   function get(action, params, baseOverride) {
-    if (action !== 'ping' && homeRefuses_(action)) return homeRefusedResult_(); // HOME-LINK-READ-ONLY: only ping is sent
+    // HOME-LINK-READ-ONLY: a GET never carries the home token, so while a home link is active only ping is sent by GET
+    // (even a view action would go out without the link; the views use read() = POST with the token).
+    if (action !== 'ping' && homeActive_()) return homeRefusedResult_();
     var url = buildGetUrl(action, params, baseOverride);
     var requestId = generateRequestId_();
     return performGetWithRetry_(action, url, requestId);

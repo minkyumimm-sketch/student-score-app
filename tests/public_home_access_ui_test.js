@@ -208,7 +208,7 @@ const homeCalls = (sb) => sb.fetchState.calls.filter((c) => c.action !== 'ping')
     for (const [fn, a, p] of [['post', 'submitStudentScore', { studentId: 'S0001', testId: 'T1', english: '1' }], ['post', 'saveScoreRank', { studentId: 'S0001', testId: 'T1', englishRank: '1' }],
       ['post', 'saveGradeHistory', { studentId: 'S0001' }], ['post', 'saveSchoolGradeAverage', { studentId: 'S0001' }], ['read', 'listAvailableTests', { studentId: 'S0001' }],
       ['read', 'getGradeHistory', { studentId: 'S0001' }], ['read', 'isAverageInputMember', { studentId: 'S0001' }], ['read', 'getSchoolGradeAverage', { studentId: 'S0001' }],
-      ['get', 'listAvailableTests', { studentId: 'S0001' }]]) {
+      ['get', 'listAvailableTests', { studentId: 'S0001' }], ['get', 'getScoreHistory', { studentId: 'S0001' }]]) { // a GET never carries the link: even a view is refused
       refused.push(await sb.context.ScoreApi[fn](a, p));
     }
     check_(sb.fetchState.calls.length === c0 && refused.every((r) => r.ok === false && r.errorCode === 'HOME_READ_ONLY' && /確認だけ/.test(r.error)),
