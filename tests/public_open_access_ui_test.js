@@ -224,8 +224,10 @@ const TARGET_VIEW = {
   examYear: 2027, today: '2026-11-28', targetLabel: '60％合格目安', esatjUsed: 'estimated',
   grade: { year: 2026, grade: '中3', term: '後期', label: '中3 後期（2026年度）', subjects: {}, isComplete: true, sonNaishin: 36, kansanNaishin: 52, referenceScore300: 240 },
   targetSchools: [
-    { priority: 1, displayName: '合成都立高校 普通科', requirement: { status: 'OK', requiredRawScore: 312, rawScoreMax: 500, message: '60％合格目安まで、当日5科で最低312点（500点満点）が必要です。', reasons: [] } },
-    { priority: 2, displayName: '合成第二高校 普通科', requirement: { status: 'NOT_COMPUTABLE', requiredRawScore: null, rawScoreMax: null, message: '', reasons: ['この学校・学科の60％合格目安がまだ登録されていません。'] } }
+    { priority: 1, displayName: '合成都立高校 普通科', requirement: { status: 'OK', requiredRawScore: 312, rawScoreMax: 500, message: '60％合格目安まで、当日5科で最低312点（500点満点）が必要です。', reasons: [], targetIncludesEsatj: true, esatjUsed: 'estimated' } },
+    { priority: 2, displayName: '合成第二高校 普通科', requirement: { status: 'NOT_COMPUTABLE', requiredRawScore: null, rawScoreMax: null, message: '', reasons: ['この学校・学科の60％合格目安がまだ登録されていません。'], targetIncludesEsatj: null, esatjUsed: null } },
+    // STUDENT-VIEW-ESATJ-LABEL: a target without ESAT-J (1000-point scale) in the same list
+    { priority: 3, displayName: '合成第三高校 普通科', requirement: { status: 'OK', requiredRawScore: 346, rawScoreMax: 500, message: '60％合格目安まで、当日5科で最低346点（500点満点）が必要です。', reasons: [], targetIncludesEsatj: false, esatjUsed: null } }
   ]
 };
 const HS_G3 = 'hs1_' + '3c'.repeat(32);
@@ -309,7 +311,12 @@ function openHandlers(extra) {
     check_(activeStep(sb) === 'target-schools' && /第1志望　合成都立高校 普通科/.test(text) && /312点（500点満点）/.test(text), 'O4-3 志望校と必要当日点を表示');
     check_(/算出できません/.test(text) && /60％合格目安がまだ登録されていません/.test(text), 'O4-4 算出できない志望校は理由つきで「算出できません」');
     check_(/中3 後期（2026年度）/.test(text) && /36点/.test(text) && /52点/.test(text) && /240点/.test(text), 'O4-5 使用した正式な評定と内申（素内申・換算内申・300点換算）');
-    check_(/ESAT-Jは見込み/.test(text), 'O4-6 ESAT-Jを見込みで計算したことを表示');
+    // STUDENT-VIEW-ESATJ-LABEL (2026-11-29): per school (cards: [title, grade card, 1st, 2nd, 3rd, ...]).
+    const cards = el(sb, 'targetSchoolsView').children[0].children.filter((c) => c.className === 'view-card').slice(1).map(flatten);
+    check_(cards.length === 3 && /ESAT-Jは見込み/.test(cards[0]) && !/含まない基準/.test(cards[0]), 'O4-6 ESAT-Jを見込みで計算した志望校にだけ、その注記を表示');
+    check_(/ESAT-Jを含まない基準です（ESAT-Jの点は加えていません）/.test(cards[2]) && /346点（500点満点）/.test(cards[2]) && !/ESAT-Jは見込み|ESAT-Jは結果/.test(cards[2]),
+      'O4-6b ESAT-Jを含まない目安の志望校は、その旨を表示し見込みの注記は出さない（同じ一覧に混在しても）');
+    check_(!/ESAT-J/.test(cards[1]), 'O4-6c 算出できない志望校は既存の理由だけ（ESAT-Jの注記なし）');
     check_(writes(sb).length === 0, 'O4-7 志望校の表示では書込みをしない（生徒による登録・編集なし）');
     sb.context.ScoreAppUi.backToTestsFromTargetSchools();
     check_(activeStep(sb) === 'tests' && el(sb, 'targetSchoolsView').children.length === 0 && el(sb, 'showTargetSchoolsBtn').hidden === false, 'O4-8 メニューへ戻ると表示を消す（ボタンは残す）');
@@ -321,6 +328,17 @@ function openHandlers(extra) {
     sb.context.ScoreAppUi.showTargetSchools();
     await tick(6);
     check_(calls(sb, 'getStudentTargetSchoolsView').length === 0, 'O4-10 中2では志望校を取得しない');
+  }
+  {
+    // STUDENT-VIEW-ESATJ-LABEL: the page follows each school's esatjUsed, not the top-level one (an older server set the
+    // top-level value from the plan even when no target included ESAT-J).
+    const onlyWithout = Object.assign({}, TARGET_VIEW, { esatjUsed: 'estimated', targetSchools: [TARGET_VIEW.targetSchools[2]] });
+    const sb = loadSandbox(openHandlers({ getStudentTargetSchoolsView: () => ({ ok: true, view: onlyWithout }) }), { hash: '#hs=' + HS_G3 });
+    await tick(12);
+    sb.context.ScoreAppUi.showTargetSchools();
+    await tick(10);
+    const text = flatten(el(sb, 'targetSchoolsView'));
+    check_(/346点/.test(text) && /含まない基準/.test(text) && !/ESAT-Jは見込み/.test(text), 'O4-6d ESAT-Jを含まない目安だけなら、見込みの注記は出さない');
   }
   {
     const sb = loadSandbox(openHandlers({ getStudentTargetSchoolsView: () => ({ ok: true, view: Object.assign({}, TARGET_VIEW, { grade: null, targetSchools: [] }) }) }), { hash: '#hs=' + HS_G3 });

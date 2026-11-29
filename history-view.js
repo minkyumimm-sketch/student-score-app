@@ -233,11 +233,14 @@
       } else {
         if (req.status === 'OK') card.appendChild(summaryRow(doc, '必要当日点', req.requiredRawScore + '点（' + req.rawScoreMax + '点満点）'));
         card.appendChild(el(doc, 'div', 'hint', req.message || ''));
+        // STUDENT-VIEW-ESATJ-LABEL (2026-11-29): per school. A target without ESAT-J says so (no ESAT-J points are added);
+        // the ESAT-J note appears only for a school whose calculation really used ESAT-J.
+        if (req.targetIncludesEsatj === false) card.appendChild(el(doc, 'div', 'hint', 'この合格目安はESAT-Jを含まない基準です（ESAT-Jの点は加えていません）。'));
+        if (req.esatjUsed === 'estimated') card.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは見込みの値で計算しています。'));
+        if (req.esatjUsed === 'actual') card.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは結果の値で計算しています。'));
       }
       box.appendChild(card);
     });
-    if (v.esatjUsed === 'estimated') box.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは見込みの値で計算しています。'));
-    if (v.esatjUsed === 'actual') box.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは結果の値で計算しています。'));
     box.appendChild(el(doc, 'div', 'hint', '必要当日点は' + (v.targetLabel || '合格目安') + 'から計算した参考値です。'));
     return box;
   }
