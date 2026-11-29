@@ -281,6 +281,17 @@ const credFields = (p) => ['classroomSession', 'homeToken', 'accessToken', 'clas
     check_(!leaked && sb.consoleLog.every((m) => m.indexOf('ABCDE') === -1 && m.indexOf(NEW_DEVICE.secret) === -1), 'C2-9 以後の通信・consoleにキー・秘密値が出ない');
   }
 
+  // ---- C2b: the server does not know registerClassroom yet (old GAS during the switch-over)
+  {
+    const sb = loadSandbox(classroomHandlers({ registerClassroom: () => ({ ok: false, error: 'unknown action' }) }), { classroomEnv: { classroom: false } });
+    await tick(8);
+    el(sb, 'classroomKeyInput').value = KEY;
+    sb.context.ScoreAppUi.registerClassroom();
+    await tick(10);
+    check_(activeStep(sb) === 'classroom-register' && /まだ使えません/.test(el(sb, 'classroomRegisterMessage').textContent) && !sb.context.ClassroomAuth.isRegistered(),
+      'C2b 切替前の旧サーバーでは登録できないと案内する（「unknown action」をそのまま出さない）');
+  }
+
   // ---- C3: restart the browser: still registered
   {
     const sb = loadSandbox(classroomHandlers(), { classroomEnv: { idb: browser } });

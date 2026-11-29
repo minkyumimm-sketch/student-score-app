@@ -138,6 +138,10 @@ window.ClassroomAuth = (function () {
     return window.ScoreApi.post('registerClassroom', { classroomKey: key }).then(function (result) {
       key = null;
       if (!result || result.ok !== true || !result.device || !ID_PATTERN.test(String(result.device.id)) || !SECRET_PATTERN.test(String(result.device.secret))) {
+        // A server that does not know registerClassroom yet (before / while switching over) answers 'unknown action'.
+        if (result && result.ok === false && !result.errorCode && result.error === 'unknown action') {
+          return { ok: false, errorCode: 'CLASSROOM_NOT_AVAILABLE', error: '教室用の登録はまだ使えません（システムの切り替え前です）。先生に確認してください。' };
+        }
         return { ok: false, errorCode: (result && result.errorCode) || null, error: (result && result.error) || '登録できませんでした。もう一度お試しください。' };
       }
       var id = String(result.device.id);
