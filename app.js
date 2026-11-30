@@ -188,9 +188,10 @@
   // (api.js keeps their promises pending), so buttons they disabled are released here and the preloaded list is dropped.
   var BUSY_BUTTON_IDS_ = ['submitScoreBtn', 'saveHistoryRankBtn', 'submitAverageBtn', 'gradeSelectNextBtn', 'gradeConfirmSaveBtn',
     'gradeConfirmBackBtn', 'gradeConfirmRecheckBtn',
-    'careerEditBtn', 'careerCompleteBtn', 'careerReloadBtn', 'careerSaveBtn', 'careerBackToEditBtn', 'careerToConfirmBtn']; // + CAREER-TARGET-SCHOOLS-1
+    'careerEditBtn', 'careerCompleteBtn', 'careerReloadBtn', 'careerSaveBtn', 'careerBackToEditBtn', 'careerToConfirmBtn', // + CAREER-TARGET-SCHOOLS-1
+    'provToConfirmBtn', 'provReloadBtn', 'provSaveBtn', 'provBackBtn']; // + CAREER-GRADES-3
   var BUSY_MESSAGE_IDS_ = ['confirmMessage', 'hdRankMessage', 'avgConfirmMessage', 'gradeSelectMessage', 'gradeConfirmMessage', 'testsMessage',
-    'careerMessage', 'careerEditMessage', 'careerConfirmMessage'];
+    'careerMessage', 'careerEditMessage', 'careerConfirmMessage', 'provMessage', 'provConfirmMessage'];
   function newRequestEpoch_() {
     if (window.ScoreApi && typeof window.ScoreApi.bumpEpoch === 'function') window.ScoreApi.bumpEpoch();
     clearTimeout(searchTimer);
@@ -230,6 +231,7 @@
     resetHistoryViews_();
     resetTargetSchoolsView_(); // EXAM-GUIDANCE-STUDENT-VIEW
     resetCareer_(); // CAREER-TARGET-SCHOOLS-1: the previous student's target schools / unsent choices never carry over
+    resetProvisional_(); // CAREER-GRADES-3: the previous student's 仮評定 / unsent values never carry over
     // STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 生徒を選び直したとき（共用タブレット）に、
     // 前の生徒の評定入力・取得済みrecordを一瞬たりとも引き継がない。
     resetGradeInputForNewStudent_();
@@ -403,6 +405,7 @@
     // EXAM-GUIDANCE-STUDENT-VIEW / CAREER-TARGET-SCHOOLS-1: 中3 only. 「都立志望校を入力・確認する」 on a registered classroom
     // browser and on an 入力可 link; 「志望校を見る」 (read-only) on a 閲覧のみ link.
     applyCareerMenuButtons_(s);
+    applyProvisionalMenuButton_(s); // CAREER-GRADES-3: 中3 on a registered classroom browser / an 入力可 link of a server with the entry
     var backToSearchBtn = document.getElementById('backToSearchBtn');
     if (backToSearchBtn) backToSearchBtn.hidden = isHomeMode_(); // SCORE-HOME-ACCESS-S3: no name search from a home link
     if (applyHomeReadOnlyMenu_()) return; // HOME-LINK-READ-ONLY: a home link only shows results (no entry list is loaded)
@@ -1443,6 +1446,12 @@
     fetchGradeHistory_(year, gradeLevel, term, 'gradeSelectMessage', function (ok) {
       btn.disabled = false;
       if (!ok) return; // fetchGradeHistory_が既にgradeSelectMessageへエラーを表示済み
+      // CAREER-GRADES-3: a 中3 student's NEW entry for this school year's 中3 goes to 仮評定 (no 前期／後期 choice). Existing
+      // records (e.g. entered by the teacher) still open here; 中1・中2 and earlier years are unchanged.
+      if (gradeCurrentYearG3New_(year, gradeLevel)) {
+        showMessage('gradeSelectMessage', 'info', '中3の今年度の内申は、メニューの「仮評定を入力・確認する」から入力してください（前期・後期を選ぶ必要はありません）。');
+        return;
+      }
       showMessage('gradeSelectMessage', '', '');
       document.getElementById('gradeFormLabel').textContent =
         state.selectedStudent.displayName + ' さん / ' + year + '年度 ' + gradeLevel + ' ' + term;
@@ -1451,6 +1460,16 @@
       showMessage('gradeFormMessage', notice ? 'info' : '', notice);
       goToStep('grade-form');
     });
+  }
+
+  function gradeSchoolYearNow_() {
+    var d = new Date();
+    return d.getMonth() + 1 >= 4 ? d.getFullYear() : d.getFullYear() - 1;
+  }
+  function gradeCurrentYearG3New_(year, gradeLevel) {
+    var s = state.selectedStudent;
+    return !!s && s.grade === '中3' && gradeLevel === '中3' && Number(year) === gradeSchoolYearNow_() && !state.gradeInput.existingRecord &&
+      typeof provisionalEntryAvailable_ === 'function' && provisionalEntryAvailable_();
   }
 
   function backToGradeSelect() {
@@ -2683,6 +2702,404 @@
   }
 
 
+  // ===== CAREER-GRADES-3 (2026-11-30): 中3の仮評定（生徒の申告） =====
+  // Who: a 中3 student chosen on a registered classroom browser, or the student's own 入力可 link (the server forces the
+  // link's student and refuses a 閲覧のみ link). The school year, the lock, the permission and every calculation are the
+  // server's (getStudentProvisionalGrade / saveStudentProvisionalGrade). This screen only shows them and sends the whole
+  // record (9 subjects + 4 totals, each a number or null) with the revision it read.
+  //   - The method selector only shows / hides the two groups of fields: switching never clears anything.
+  //   - Every value is a native <select> (scroll picker on phones) starting at 「未入力」.
+  //   - A saved value is shown fixed (the student can't change it; the teacher can allow one re-edit). A total the entered
+  //     subjects already determine is shown as calculated and is never typed a second time.
+  //   - Opening the screen writes nothing. A save is sent once (no automatic resend); an unknown result reloads.
+  // Shared tablet: responses are checked against the student / request number they were made for.
+  var PROV_SUBJECTS_ = [['english', '英語'], ['math', '数学'], ['japanese', '国語'], ['science', '理科'], ['social', '社会'],
+    ['music', '音楽'], ['art', '美術'], ['pe', '保健体育'], ['tech_home', '技術家庭']];
+  var PROV_TOTALS_ = [
+    { key: 'total3', label: '英数国3科', min: 3, max: 15, subjects: ['english', 'math', 'japanese'] },
+    { key: 'total5', label: '英数国理社5科', min: 5, max: 25, subjects: ['english', 'math', 'japanese', 'science', 'social'] },
+    { key: 'totalSub4', label: '副教科4科（音楽・美術・保健体育・技術家庭）', min: 4, max: 20, subjects: ['music', 'art', 'pe', 'tech_home'] },
+    { key: 'total9', label: '9科', min: 9, max: 45, subjects: ['english', 'math', 'japanese', 'science', 'social', 'music', 'art', 'pe', 'tech_home'] }
+  ];
+  var PROV_SOURCE_TEXT_ = { entered: '入力', subjects: '教科別から計算', calculated: '計算（9科＝5科＋副教科4科）' };
+  var PROV_STATUS_TEXT_ = {
+    empty: 'まだ入力されていません。',
+    useUnknown: '分かっている値は保存されています。使う予定（都立・私立の基準）が分からないため、登録完了かどうかはまだ判定していません。',
+    incomplete: '一部入力です。使う予定の基準に必要な値がまだそろっていません。',
+    complete: '登録完了：使う予定の基準に必要な値がそろっています。'
+  };
+  var PROV_AMBIGUOUS_MESSAGE_ = '保存の結果を確認できませんでした。最新の内容を表示しています。登録内容を確認してください。';
+  var provSeq_ = 0;
+  function freshProvState_() {
+    provSeq_ = (provSeq_ || 0) + 1;
+    return { seq: provSeq_, studentId: null, loaded: false, busy: false, entry: null, pending: null, fields: {}, errs: {}, uses: {} };
+  }
+  state.provisional = freshProvState_();
+
+  function provisionalEntryAvailable_() {
+    if (isHomeMode_()) return homeCanEnter_() && !!(homeStudent_ && homeStudent_.features && homeStudent_.features.provisionalGradeEntry === true);
+    return PAGE_ === 'classroom' && !linkPageMode_;
+  }
+  function applyProvisionalMenuButton_(s) {
+    var btn = document.getElementById('showProvisionalBtn');
+    if (btn) btn.hidden = !(s && s.grade === '中3' && provisionalEntryAvailable_());
+  }
+  function resetProvisional_() {
+    state.provisional = freshProvState_();
+    ['provStatus', 'provSubjects', 'provTotals', 'provUses', 'provConfirmRows'].forEach(function (id) { var e = document.getElementById(id); if (e) e.innerHTML = ''; });
+    ['provStudentLabel', 'provConfirmStudent'].forEach(function (id) { var e = document.getElementById(id); if (e) e.textContent = ''; });
+    ['provMessage', 'provConfirmMessage'].forEach(function (id) { if (document.getElementById(id)) showMessage(id, '', ''); });
+    var btn = document.getElementById('showProvisionalBtn');
+    if (btn) btn.hidden = true;
+  }
+  function provCurrent_(seq, studentId) {
+    var p = state.provisional;
+    return p.seq === seq && !!state.selectedStudent && state.selectedStudent.studentId === studentId && p.studentId === studentId;
+  }
+  function provSetBusy_(busy) {
+    state.provisional.busy = busy;
+    ['provToConfirmBtn', 'provReloadBtn', 'provSaveBtn', 'provBackBtn'].forEach(function (id) { var b = document.getElementById(id); if (b) b.disabled = busy; });
+  }
+
+  function showProvisional() {
+    var s = state.selectedStudent;
+    if (!s || s.grade !== '中3' || !provisionalEntryAvailable_()) return;
+    resetProvisional_();
+    applyProvisionalMenuButton_(s);
+    state.provisional.studentId = s.studentId;
+    document.getElementById('provStudentLabel').textContent = s.displayName + ' さん';
+    goToStep('provisional');
+    loadProvisional_('', '');
+  }
+
+  function loadProvisional_(noticeType, noticeText) {
+    var p = state.provisional;
+    var studentId = p.studentId;
+    if (!studentId) return;
+    p.seq = ++provSeq_;
+    var seq = p.seq;
+    p.loaded = false;
+    p.entry = null;
+    renderProvisional_();
+    provSetBusy_(true);
+    showMessage('provMessage', 'info', (noticeText ? noticeText + '\n' : '') + '読み込み中…');
+    ScoreApi.read('getStudentProvisionalGrade', { studentId: studentId }).then(function (result) {
+      if (!provCurrent_(seq, studentId)) return;
+      provSetBusy_(false);
+      if (!result || !result.ok || !result.entry || result.entry.studentId !== studentId) {
+        if (isHomeMode_() && window.HomeAuth && window.HomeAuth.isDenied(result)) return;
+        showMessage('provMessage', '', (noticeText ? noticeText + '\n' : '') + ((result && result.error) || '読み込めませんでした。') +
+          '\n「最新の内容を読み込み直す」を押してください。直らない場合は先生に伝えてください。');
+        return;
+      }
+      p.loaded = true;
+      p.entry = result.entry;
+      renderProvisional_();
+      showMessage('provMessage', noticeType || '', noticeText || '');
+    });
+  }
+
+  function provMakeSelect_(id, min, max, value, disabled) {
+    var sel = document.createElement('select');
+    sel.id = id;
+    var o0 = document.createElement('option');
+    o0.value = '';
+    o0.textContent = '未入力';
+    sel.appendChild(o0);
+    for (var v = min; v <= max; v++) {
+      var o = document.createElement('option');
+      o.value = String(v);
+      o.textContent = String(v);
+      sel.appendChild(o);
+    }
+    sel.value = typeof value === 'number' ? String(value) : '';
+    sel.disabled = !!disabled;
+    return sel;
+  }
+  function provRow_(labelText, control, key, note) {
+    var row = document.createElement('div');
+    row.className = 'subject-row prov-row';
+    var label = document.createElement('label');
+    label.textContent = labelText;
+    row.appendChild(label);
+    row.appendChild(control);
+    var wrap = document.createElement('div');
+    wrap.appendChild(row);
+    if (note) {
+      var n = document.createElement('div');
+      n.className = 'hint prov-note';
+      n.textContent = note;
+      wrap.appendChild(n);
+    }
+    var err = document.createElement('div');
+    err.className = 'message prov-field-error';
+    state.provisional.errs[key] = err; // kept by reference (built at run time)
+    wrap.appendChild(err);
+    return wrap;
+  }
+
+  // the server's record as the starting values of the form (only the student's own entries; never the teacher's 仮評定)
+  function renderProvisional_() {
+    var p = state.provisional;
+    var e = p.loaded ? p.entry : null;
+    renderProvisionalStatus_(e);
+    var subjBox = document.getElementById('provSubjects');
+    var totBox = document.getElementById('provTotals');
+    var usesBox = document.getElementById('provUses');
+    if (!subjBox || !totBox || !usesBox) return;
+    subjBox.innerHTML = '';
+    totBox.innerHTML = '';
+    usesBox.innerHTML = '';
+    p.fields = {};
+    p.errs = {};
+    p.uses = {};
+    var form = document.getElementById('provForm');
+    if (form) form.hidden = !e;
+    if (!e) return;
+    var rec = e.record;
+    var open = e.editGranted === true;
+    PROV_SUBJECTS_.forEach(function (sj) {
+      var v = rec.subjects[sj[0]];
+      var locked = typeof v === 'number' && !open;
+      var sel = provMakeSelect_('prov_' + sj[0], 1, 5, v, locked);
+      sel.onchange = provRefreshDerived_;
+      p.fields[sj[0]] = sel;
+      subjBox.appendChild(provRow_(sj[1], sel, sj[0], locked ? '登録済み' : ''));
+    });
+    PROV_TOTALS_.forEach(function (t) {
+      var info = rec.totals[t.key] || {};
+      var locked = typeof info.entered === 'number' && !open;
+      var sel = provMakeSelect_('prov_' + t.key, t.min, t.max, info.entered, locked);
+      p.fields[t.key] = sel;
+      totBox.appendChild(provRow_(t.label + '（' + t.min + '〜' + t.max + '）', sel, t.key, locked ? '登録済み' : ''));
+    });
+    (e.useOptions || []).forEach(function (u) {
+      var lab = document.createElement('label');
+      lab.className = 'prov-use';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.id = 'provUse_' + u.code;
+      cb.checked = (rec.uses || []).indexOf(u.code) !== -1;
+      p.uses[u.code] = cb;
+      lab.appendChild(cb);
+      var txt = document.createElement('span');
+      txt.textContent = ' ' + u.label;
+      lab.appendChild(txt);
+      usesBox.appendChild(lab);
+    });
+    if (rec.tokyoImplied) {
+      var h = document.createElement('div');
+      h.className = 'hint';
+      h.textContent = '都立志望校が登録されているので、都立（換算内申）も使う予定として扱います。';
+      usesBox.appendChild(h);
+    }
+    var mode = document.getElementById('provMode');
+    if (mode) mode.value = rec.inputMode || (rec.hasSubjects || !PROV_TOTALS_.some(function (t) { return typeof (rec.totals[t.key] || {}).entered === 'number'; }) ? 'subjects' : 'totals');
+    provApplyMode_();
+    provRefreshDerived_();
+    if (open) showMessage('provMessage', 'info', '先生の許可で、登録済みの値も1回だけ修正できます（保存すると元に戻ります）。');
+  }
+
+  function renderProvisionalStatus_(e) {
+    var box = document.getElementById('provStatus');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!e) return;
+    var r = e.record;
+    var HV = window.ScoreHistoryView;
+    var add = function (label, value) {
+      var row = document.createElement('div');
+      row.className = 'summary-row';
+      var a = document.createElement('span'); a.textContent = label;
+      var b = document.createElement('span'); b.textContent = value;
+      row.appendChild(a); row.appendChild(b);
+      box.appendChild(row);
+    };
+    var st = document.createElement('div');
+    st.className = 'hint prov-status';
+    st.textContent = e.schoolYear + '年度 中3の仮評定：' + (PROV_STATUS_TEXT_[r.status] || '');
+    box.appendChild(st);
+    PROV_TOTALS_.forEach(function (t) {
+      var info = r.totals[t.key] || {};
+      add(t.label.replace(/（.*）$/, ''), typeof info.value === 'number' ? info.value + '（' + (PROV_SOURCE_TEXT_[info.source] || '') + '）' : (HV ? HV.EMPTY : '－'));
+    });
+    add('換算内申（都立・標準の5教科受検）', typeof r.kansanNaishin === 'number' ? r.kansanNaishin + ' / ' + r.kansanMax : '算出できません');
+    if (typeof r.referenceScore300 === 'number') add('調査書点（300点満点換算）', r.referenceScore300 + '点');
+    (r.usesStatus || []).forEach(function (u) {
+      add(u.label, u.ready ? 'そろっています' : 'まだそろっていません');
+    });
+    var basis = (r.basis || []).filter(function (b) { return b.ready && b.code !== 'kansan'; }).map(function (b) { return b.label; });
+    var note = document.createElement('div');
+    note.className = 'hint';
+    note.textContent = 'そろっている合計：' + (basis.length ? basis.join('・') : 'なし') + '。「その基準に使える数値がそろった」ことと、その高校の出願基準を満たしたかどうかは別です。';
+    box.appendChild(note);
+  }
+
+  function provApplyMode_() {
+    var mode = (document.getElementById('provMode') || {}).value === 'totals' ? 'totals' : 'subjects';
+    var a = document.getElementById('provSubjectsBlock');
+    var b = document.getElementById('provTotalsBlock');
+    if (a) a.hidden = mode !== 'subjects';
+    if (b) b.hidden = mode !== 'totals';
+  }
+  function provChangeMode() {
+    provApplyMode_(); // only shows / hides; nothing is cleared
+  }
+  // A total that the subjects on the form (all of its group) determine is shown as calculated and can't be typed.
+  function provRefreshDerived_() {
+    var p = state.provisional;
+    var e = p.entry;
+    if (!e) return;
+    var open = e.editGranted === true;
+    PROV_TOTALS_.forEach(function (t) {
+      var sel = p.fields[t.key];
+      if (!sel) return;
+      var info = e.record.totals[t.key] || {};
+      var vals = t.subjects.map(function (k) { var el = p.fields[k]; return el && el.value !== '' ? Number(el.value) : null; });
+      var all = vals.every(function (v) { return v !== null; });
+      var savedEntered = typeof info.entered === 'number';
+      if (all && !savedEntered) {
+        sel.value = String(vals.reduce(function (s, v) { return s + v; }, 0));
+        sel.disabled = true;
+        sel.provDerived = true;
+      } else if (sel.provDerived === true) {
+        sel.provDerived = false;
+        sel.value = '';
+        sel.disabled = savedEntered && !open;
+      }
+    });
+  }
+
+  function provCollect_() {
+    var p = state.provisional;
+    var subjects = {};
+    PROV_SUBJECTS_.forEach(function (sj) { var el = p.fields[sj[0]]; subjects[sj[0]] = el && el.value !== '' ? Number(el.value) : null; });
+    var totals = {};
+    PROV_TOTALS_.forEach(function (t) {
+      var el = p.fields[t.key];
+      totals[t.key] = el && el.provDerived !== true && el.value !== '' ? Number(el.value) : null;
+    });
+    var uses = ((p.entry && p.entry.useOptions) || []).filter(function (u) {
+      var cb = p.uses[u.code];
+      return !!(cb && cb.checked);
+    }).map(function (u) { return u.code; });
+    var mode = (document.getElementById('provMode') || {}).value === 'totals' ? 'totals' : 'subjects';
+    return { subjects: subjects, totals: totals, uses: uses, inputMode: mode };
+  }
+  function provClearFieldErrors_() {
+    PROV_SUBJECTS_.map(function (s) { return s[0]; }).concat(PROV_TOTALS_.map(function (t) { return t.key; })).forEach(function (k) {
+      var e = state.provisional.errs[k];
+      if (e) { e.textContent = ''; e.className = 'message prov-field-error'; }
+    });
+  }
+  function provShowFieldErrors_(list) {
+    provClearFieldErrors_();
+    (list || []).forEach(function (fe) { var e = state.provisional.errs[fe.field]; if (e) e.textContent = fe.message; });
+    // show the group that has the first error
+    var first = (list || [])[0];
+    if (first) {
+      var isTotal = PROV_TOTALS_.some(function (t) { return t.key === first.field; });
+      var mode = document.getElementById('provMode');
+      var f0 = state.provisional.fields[first.field];
+      if (mode && mode.value !== (isTotal ? 'totals' : 'subjects') && !(isTotal && f0 && f0.disabled)) {
+        mode.value = isTotal ? 'totals' : 'subjects';
+        provApplyMode_();
+      }
+    }
+  }
+
+  function provToConfirm() {
+    var p = state.provisional;
+    if (p.busy || !p.loaded || !p.entry) return;
+    provClearFieldErrors_();
+    var data = provCollect_();
+    p.pending = data;
+    document.getElementById('provConfirmStudent').textContent = state.selectedStudent.displayName + ' さん';
+    var rows = document.getElementById('provConfirmRows');
+    rows.innerHTML = '';
+    var add = function (label, value) {
+      var row = document.createElement('div');
+      row.className = 'summary-row';
+      var a = document.createElement('span'); a.textContent = label;
+      var b = document.createElement('span'); b.textContent = value;
+      row.appendChild(a); row.appendChild(b);
+      rows.appendChild(row);
+    };
+    var anySubject = PROV_SUBJECTS_.some(function (sj) { return data.subjects[sj[0]] !== null; });
+    if (anySubject) PROV_SUBJECTS_.forEach(function (sj) { add(sj[1], data.subjects[sj[0]] === null ? '未入力' : String(data.subjects[sj[0]])); });
+    PROV_TOTALS_.forEach(function (t) {
+      var el = p.fields[t.key];
+      var derived = !!el && el.provDerived === true;
+      add(t.label.replace(/（.*）$/, ''), derived ? el.value + '（教科別から計算）' : (data.totals[t.key] === null ? '未入力' : data.totals[t.key] + '（入力）'));
+    });
+    var labels = (p.entry.useOptions || []).filter(function (u) { return data.uses.indexOf(u.code) !== -1; }).map(function (u) { return u.label; });
+    add('使う予定', labels.length ? labels.join('・') : '未選択');
+    showMessage('provConfirmMessage', '', '');
+    goToStep('provisional-confirm');
+  }
+  function provBackToForm() {
+    if (state.provisional.busy) return;
+    goToStep('provisional');
+  }
+  function provReload() {
+    if (state.provisional.busy || !state.provisional.studentId) return;
+    loadProvisional_('', '');
+  }
+
+  // Exactly one request, no automatic resend. Field errors: back to the form with the student's input kept.
+  function provSave() {
+    var p = state.provisional;
+    if (p.busy || !p.entry || !p.pending) return;
+    var studentId = p.studentId;
+    var seq = p.seq;
+    var payload = {
+      studentId: studentId,
+      subjects: p.pending.subjects,
+      totals: p.pending.totals,
+      uses: p.pending.uses,
+      inputMode: p.pending.inputMode,
+      expectedRevision: p.entry.revision
+    };
+    if (p.entry.editGranted && p.entry.editGrantedAt) payload.editGrantedAt = p.entry.editGrantedAt;
+    provSetBusy_(true);
+    showMessage('provConfirmMessage', 'info', '保存中…');
+    ScoreApi.post('saveStudentProvisionalGrade', payload).then(function (result) {
+      if (!provCurrent_(seq, studentId)) return;
+      provSetBusy_(false);
+      showMessage('provConfirmMessage', '', '');
+      if (result && result.ok && result.entry && result.entry.studentId === studentId) {
+        p.entry = result.entry;
+        p.loaded = true;
+        p.pending = null;
+        renderProvisional_();
+        goToStep('provisional');
+        showMessage('provMessage', 'success', result.entry.saved ? '保存しました。' + (PROV_STATUS_TEXT_[result.entry.record.status] || '') : '変更はありませんでした。');
+        return;
+      }
+      if (isHomeMode_() && window.HomeAuth && window.HomeAuth.isDenied(result)) return;
+      var code = result && result.errorCode;
+      if (code === 'PROVISIONAL_GRADE_INCONSISTENT' || code === 'PROVISIONAL_GRADE_INVALID_VALUE') {
+        goToStep('provisional');
+        provShowFieldErrors_(result.fieldErrors);
+        showMessage('provMessage', '', result.error + '（前に保存した内容はそのままです）');
+        return;
+      }
+      goToStep('provisional');
+      var notice = !result || isAmbiguousNetworkFailure_(result) ? PROV_AMBIGUOUS_MESSAGE_
+        : (code === 'CONFLICT' ? '別の画面で仮評定が変更されていました。最新の内容を表示しています。もう一度確認してください。'
+          : (code === 'EDIT_LOCKED' ? result.error + ' 最新の内容を表示しています。' : result.error));
+      loadProvisional_('', notice);
+    });
+  }
+
+  function backToTestsFromProvisional() {
+    var s = state.selectedStudent;
+    resetProvisional_();
+    applyProvisionalMenuButton_(s);
+    renderTestList();
+    goToStep('tests');
+  }
+
   // ===== 戻る操作 =====
 
   // CLASSROOM-KEY (2026-11-29, 「利用終了・生徒切替」): the previous person's screens, preloaded data, unsent input and late
@@ -2816,7 +3233,8 @@
       }
       homeStudent_ = { studentId: String(result.student.studentId), displayName: String(result.student.displayName || ''), grade: String(result.student.grade || ''),
         features: { targetSchoolsEntry: !!(result.features && result.features.targetSchoolsEntry === true), // CAREER-TARGET-SCHOOLS-1
-          privateExamsEntry: !!(result.features && result.features.privateExamsEntry === true) } }; // CAREER-PRIVATE-EXAMS-2
+          privateExamsEntry: !!(result.features && result.features.privateExamsEntry === true), // CAREER-PRIVATE-EXAMS-2
+          provisionalGradeEntry: !!(result.features && result.features.provisionalGradeEntry === true) } }; // CAREER-GRADES-3
       window.HomeAuth.setAccess(result.access); // STUDENT-LINK-ENTRY: 'entry' only when the server says so
       showMessage('homeMessage', '', '');
       returnToHomeStudent_();
@@ -3045,6 +3463,14 @@
     careerComplete: careerComplete,
     careerShowView: careerShowView,
     backToTestsFromCareer: backToTestsFromCareer,
+    // CAREER-GRADES-3: 中3の仮評定
+    showProvisional: showProvisional,
+    provChangeMode: provChangeMode,
+    provToConfirm: provToConfirm,
+    provBackToForm: provBackToForm,
+    provReload: provReload,
+    provSave: provSave,
+    backToTestsFromProvisional: backToTestsFromProvisional,
     backToStudentMenu: backToStudentMenu, // SCORE-HISTORY-VIEW-1: 保存後に同じ生徒のメニューへ
     backToScoreHistory: backToScoreHistory,
     // STEP B: 学年順位の後追い入力

@@ -201,6 +201,27 @@
     return r;
   }
 
+  // CAREER-GRADES-3 (2026-11-30): one school's required score (shared by the formal and the 仮評定 views).
+  function appendRequirement(doc, card, req, label) {
+    var r = req || {};
+    var name = label || '必要当日点';
+    if (r.status === 'NOT_COMPUTABLE') {
+      card.appendChild(summaryRow(doc, name, '算出できません'));
+      (r.reasons || []).forEach(function (x) { card.appendChild(el(doc, 'div', 'hint', '・' + x)); });
+      return;
+    }
+    if (r.status === 'OK') card.appendChild(summaryRow(doc, name, r.requiredRawScore + '点（' + r.rawScoreMax + '点満点）'));
+    card.appendChild(el(doc, 'div', 'hint', r.message || ''));
+    // STUDENT-VIEW-ESATJ-LABEL (2026-11-29): per school. A target without ESAT-J says so (no ESAT-J points are added);
+    // the ESAT-J note appears only for a school whose calculation really used ESAT-J.
+    if (r.targetIncludesEsatj === false) card.appendChild(el(doc, 'div', 'hint', 'この合格目安はESAT-Jを含まない基準です（ESAT-Jの点は加えていません）。'));
+    if (r.esatjUsed === 'estimated') card.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは見込みの値で計算しています。'));
+    if (r.esatjUsed === 'actual') card.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは結果の値で計算しています。'));
+  }
+
+  var PROVISIONAL_TOTAL_ROWS = [['total3', '英数国3科（15点満点）'], ['total5', '5科（25点満点）'], ['totalSub4', '副教科4科（20点満点）'], ['total9', '9科（45点満点）']];
+  var PROVISIONAL_STATUS = { complete: '登録完了', incomplete: '一部入力', useUnknown: '使う予定が未確認', empty: '未入力' };
+
   function buildTargetSchoolsView(doc, view) {
     var v = view || {};
     var box = el(doc, 'div', 'target-view');
@@ -219,6 +240,22 @@
     }
     box.appendChild(gradeCard);
 
+    // CAREER-GRADES-3: 中3 仮評定 (the student's own report), kept apart from the formal grade above.
+    var pv = v.provisional || null;
+    if (pv) {
+      var pc = el(doc, 'div', 'view-card');
+      pc.appendChild(el(doc, 'div', 'view-card-title', pv.label || '中3 仮評定による参考値'));
+      pc.appendChild(el(doc, 'div', 'hint', '仮評定の登録状態：' + (PROVISIONAL_STATUS[pv.status] || '')));
+      if (!pv.subjects) pc.appendChild(el(doc, 'div', 'hint', '学校から伝えられた合計だけで計算しています（教科別の内訳はありません）。'));
+      PROVISIONAL_TOTAL_ROWS.forEach(function (r) {
+        var t = (pv.totals || {})[r[0]] || {};
+        pc.appendChild(summaryRow(doc, r[1], isNumber(t.value) ? t.value + '点' : EMPTY));
+      });
+      pc.appendChild(summaryRow(doc, '換算内申（65点満点）', isNumber(pv.kansanNaishin) ? pv.kansanNaishin + '点' : '算出できません'));
+      pc.appendChild(summaryRow(doc, '調査書点（300点満点換算）', isNumber(pv.referenceScore300) ? pv.referenceScore300 + '点' : EMPTY));
+      box.appendChild(pc);
+    }
+
     var schools = Array.isArray(v.targetSchools) ? v.targetSchools : [];
     if (!schools.length) {
       box.appendChild(el(doc, 'div', 'message', '志望校はまだ登録されていません。'));
@@ -226,19 +263,8 @@
     schools.forEach(function (t) {
       var card = el(doc, 'div', 'view-card');
       card.appendChild(el(doc, 'div', 'view-card-title', '第' + t.priority + '志望　' + (t.displayName || '')));
-      var req = t.requirement || {};
-      if (req.status === 'NOT_COMPUTABLE') {
-        card.appendChild(summaryRow(doc, '必要当日点', '算出できません'));
-        (req.reasons || []).forEach(function (r) { card.appendChild(el(doc, 'div', 'hint', '・' + r)); });
-      } else {
-        if (req.status === 'OK') card.appendChild(summaryRow(doc, '必要当日点', req.requiredRawScore + '点（' + req.rawScoreMax + '点満点）'));
-        card.appendChild(el(doc, 'div', 'hint', req.message || ''));
-        // STUDENT-VIEW-ESATJ-LABEL (2026-11-29): per school. A target without ESAT-J says so (no ESAT-J points are added);
-        // the ESAT-J note appears only for a school whose calculation really used ESAT-J.
-        if (req.targetIncludesEsatj === false) card.appendChild(el(doc, 'div', 'hint', 'この合格目安はESAT-Jを含まない基準です（ESAT-Jの点は加えていません）。'));
-        if (req.esatjUsed === 'estimated') card.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは見込みの値で計算しています。'));
-        if (req.esatjUsed === 'actual') card.appendChild(el(doc, 'div', 'hint', 'ESAT-Jは結果の値で計算しています。'));
-      }
+      appendRequirement(doc, card, t.requirement, pv ? '必要当日点（正式な評定）' : '必要当日点');
+      if (pv && t.provisionalRequirement) appendRequirement(doc, card, t.provisionalRequirement, '必要当日点（中3 仮評定による参考値）');
       box.appendChild(card);
     });
     box.appendChild(el(doc, 'div', 'hint', '必要当日点は' + (v.targetLabel || '合格目安') + 'から計算した参考値です。'));

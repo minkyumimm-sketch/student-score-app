@@ -490,7 +490,8 @@ const entryVerify = (features, access) => (p) => (p.homeToken === HSE ? Object.a
   {
     const api = fs.readFileSync(path.join(PUBLIC_DIR, 'api.js'), 'utf8');
     const homeActions = /var HOME_ACTIONS_ = \[([^\]]*)\]/.exec(api)[1];
-    check_(/'getStudentPrivateExamsEntry', 'saveStudentPrivateExamEntry', 'deleteStudentPrivateExamEntry', 'completeStudentPrivateExamsEntry'\];\n?\s*var CLASSROOM_ACTIONS_/.test(api.replace(/\r/g, '')) && homeActions.indexOf('PrivateExam') === -1,
+    // CAREER-GRADES-3: the 中3 仮評定 actions follow in the same 入力可 / classroom list
+    check_(/'getStudentPrivateExamsEntry', 'saveStudentPrivateExamEntry', 'deleteStudentPrivateExamEntry', 'completeStudentPrivateExamsEntry',[^\]]*'saveStudentProvisionalGrade'\];\n?\s*var CLASSROOM_ACTIONS_/.test(api.replace(/\r/g, '')) && homeActions.indexOf('PrivateExam') === -1,
       'S1 api.js：入口用の4 actionは入力可リンクと教室だけ（閲覧のみリンクの一覧には入れない）');
     check_(/var PRIVATE_EXAM_ACTIONS_ = \['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'\]/.test(api), 'S2 B3の4 actionは従来どおり');
   }

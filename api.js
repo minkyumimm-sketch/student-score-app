@@ -255,7 +255,9 @@ window.ScoreApi = (function () {
     'getSchoolGradeAverage', 'submitStudentScore', 'saveScoreRank', 'saveGradeHistory', 'saveSchoolGradeAverage',
     'getStudentTargetSchoolsEntry', 'saveStudentTargetSchools', 'completeStudentTargetSchools',
     // CAREER-PRIVATE-EXAMS-2 (2026-11-30): the 中3 私立受験校・受験日 entry (入力可 link / classroom; the B3 link keeps its own 4 actions)
-    'getStudentPrivateExamsEntry', 'saveStudentPrivateExamEntry', 'deleteStudentPrivateExamEntry', 'completeStudentPrivateExamsEntry'];
+    'getStudentPrivateExamsEntry', 'saveStudentPrivateExamEntry', 'deleteStudentPrivateExamEntry', 'completeStudentPrivateExamsEntry',
+    // CAREER-GRADES-3 (2026-11-30): the 中3 student's own 仮評定 (入力可 link / classroom)
+    'getStudentProvisionalGrade', 'saveStudentProvisionalGrade'];
   var CLASSROOM_ACTIONS_ = ['searchScoreEntryStudents', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory',
     'listStudentSchoolAverages', 'checkClassroom', 'getStudentTargetSchoolsView'].concat(HOME_ENTRY_ACTIONS_);
   var PRIVATE_EXAM_ACTIONS_ = ['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'];
