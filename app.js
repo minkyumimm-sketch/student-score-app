@@ -469,7 +469,10 @@
     showMessage('testsMessage', '', '');
     state.availableTests = result.tests;
     renderTestList();
-    goToStep('tests');
+    // CAREER-PRIVATE-EXAMS-2 (seen in the isolated QA): the list may arrive after the student already opened another screen
+    // from the menu (a student link shows the menu at once; 「メニューに戻る」 too). Only the name search (waiting for this
+    // list) moves on to the menu; any other screen stays where the student is (the list is still updated behind it).
+    if (state.currentStep === 'search' || state.currentStep === 'tests') goToStep('tests');
   }
 
   function loadAvailableTests() {

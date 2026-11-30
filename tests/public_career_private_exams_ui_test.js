@@ -455,6 +455,37 @@ const entryVerify = (features, access) => (p) => (p.homeToken === HSE ? Object.a
     await tick(12);
     check_(/この専用リンクは使えません/.test(peMsg(sbX)) && peCards(sbX).length === 0 && el(sbX, 'addPrivateExamBtn').hidden === true, 'B6 失効済みB3リンクは入力欄を出さない');
   }
+  // ---- L: 遅れて届いたテスト一覧で、開いた画面からメニューへ戻されない（隔離QAで発見: 入力可リンクは先にメニューを出す）
+  {
+    const srv = makePeServer();
+    const slow = deferred();
+    const sb = loadSandbox(handlers(Object.assign({}, srv.handlers, { verifyHomeAccess: entryVerify({ targetSchoolsEntry: true, privateExamsEntry: true }), listAvailableTests: () => slow.promise })),
+      { hash: '#hs=' + HSE, classroomEnv: { page: 'link', classroom: false } });
+    await tick(12);
+    check_(activeStep(sb) === 'tests', 'L1 入力可リンクはテスト一覧の応答前にメニューを出す');
+    sb.context.ScoreAppUi.showPrivateExams();
+    await tick(10);
+    fillRow(sb, 0, '合成私立甲高校', '', '2027-02-10');
+    slow.resolve({ ok: true, tests: [{ testId: 'T3', testName: '合成期末' }] });
+    await tick(10);
+    check_(activeStep(sb) === 'private-exams' && peCard(sb, 0).school.value === '合成私立甲高校' && el(sb, 'testList').children.length === 1,
+      'L2 後から届いたテスト一覧で私立の画面からメニューへ戻されない（入力途中の内容もそのまま、一覧は裏で更新）');
+    sb.context.ScoreAppUi.backToTestsFromPrivateExams();
+    check_(activeStep(sb) === 'tests' && el(sb, 'testList').children.length === 1, 'L3 「メニューに戻る」で届いていたテスト一覧を表示');
+    // classroom: the name search still moves on to the menu when the list arrives
+    const slow2 = deferred();
+    const sbC = loadSandbox(handlers(Object.assign({}, srv.handlers, { listAvailableTests: () => slow2.promise })));
+    await tick(6);
+    el(sbC, 'studentSearch').value = '合成';
+    sbC.context.ScoreAppUi.onStudentSearchInput();
+    await tick(10);
+    el(sbC, 'studentList').children[1].click();
+    await tick(6);
+    const waiting = activeStep(sbC);
+    slow2.resolve({ ok: true, tests: [{ testId: 'T3', testName: '合成期末' }] });
+    await tick(10);
+    check_(waiting === 'search' && activeStep(sbC) === 'tests', 'L4 教室の名前選択は従来どおり、テスト一覧が届いたらメニューへ進む');
+  }
   // ---- 静的確認
   {
     const api = fs.readFileSync(path.join(PUBLIC_DIR, 'api.js'), 'utf8');
