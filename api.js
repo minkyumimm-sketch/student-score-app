@@ -253,7 +253,9 @@ window.ScoreApi = (function () {
   // getStudentTargetSchoolsView is also a classroom action now (it stays in HOME_ACTIONS_ for every link).
   var HOME_ENTRY_ACTIONS_ = ['listAvailableTests', 'getGradeHistory', 'isAverageInputMember', 'listAverageInputTests',
     'getSchoolGradeAverage', 'submitStudentScore', 'saveScoreRank', 'saveGradeHistory', 'saveSchoolGradeAverage',
-    'getStudentTargetSchoolsEntry', 'saveStudentTargetSchools', 'completeStudentTargetSchools'];
+    'getStudentTargetSchoolsEntry', 'saveStudentTargetSchools', 'completeStudentTargetSchools',
+    // CAREER-PRIVATE-EXAMS-2 (2026-11-30): the 中3 私立受験校・受験日 entry (入力可 link / classroom; the B3 link keeps its own 4 actions)
+    'getStudentPrivateExamsEntry', 'saveStudentPrivateExamEntry', 'deleteStudentPrivateExamEntry', 'completeStudentPrivateExamsEntry'];
   var CLASSROOM_ACTIONS_ = ['searchScoreEntryStudents', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory',
     'listStudentSchoolAverages', 'checkClassroom', 'getStudentTargetSchoolsView'].concat(HOME_ENTRY_ACTIONS_);
   var PRIVATE_EXAM_ACTIONS_ = ['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'];

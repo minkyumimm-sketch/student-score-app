@@ -478,7 +478,7 @@ const listText = (sb) => el(sb, 'careerList').children.map((r) => r.children.map
   // ---- 静的確認
   {
     const api = fs.readFileSync(path.join(PUBLIC_DIR, 'api.js'), 'utf8');
-    check_(/'getStudentTargetSchoolsEntry', 'saveStudentTargetSchools', 'completeStudentTargetSchools'\]/.test(api) && /'checkClassroom', 'getStudentTargetSchoolsView'\]\.concat\(HOME_ENTRY_ACTIONS_\)/.test(api),
+    check_(/'getStudentTargetSchoolsEntry', 'saveStudentTargetSchools', 'completeStudentTargetSchools',/.test(api) && /^  var HOME_ACTIONS_ = \[[^\]]*\];/m.test(api) && !/^  var HOME_ACTIONS_ = \[[^\]]*TargetSchoolsEntry/m.test(api) && /'checkClassroom', 'getStudentTargetSchoolsView'\]\.concat\(HOME_ENTRY_ACTIONS_\)/.test(api),
       'S1 api.js：入力は入力可リンク・教室だけ、表示は教室とすべてのリンク');
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
     check_(['step-career-targets', 'step-career-edit', 'step-career-confirm', 'showCareerTargetsBtn'].every((id) => html.indexOf('id="' + id + '"') !== -1) && html.indexOf('>都立志望校を入力・確認する</button>') !== -1 && html.indexOf('>内申・必要当日点を見る</button>') !== -1,'S2 index.htmlに一覧・選ぶ・確認の画面とメニューのボタン');

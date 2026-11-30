@@ -264,18 +264,20 @@
 <!-- EXAM-GUIDANCE-PHASE3C: 私立受験校・受験日。講師の受験・志望校管理（私立併願）と同じデータを読み書きする。
      EXAM-GUIDANCE-PHASE3C-2 (B3): only works when opened from the per-student link the teacher issued (index.html#pe=...).
      From name search -> student selection, only guidance is shown. This is not identity verification: whoever holds the link can use it.
+     CAREER-PRIVATE-EXAMS-2 (2026-11-30): the same screen also opens from the chosen 中3 student's menu on a registered classroom
+     browser and on the student's own 入力可 link (same list, same 入力完了; 「メニューに戻る」 returns to that student's menu).
      受験校ごとの入力欄はapp.jsがprivateExamListへ描画する。 -->
 <div id="step-private-exams" class="step">
   <div class="selected-label" id="privateExamsStudentLabel"></div>
   <h2 class="step-heading">私立受験校・受験日</h2>
-  <div class="hint">学校HP・募集要項を確認して、自分の受験校と受験日を入力してください。専用リンクは自分だけで使い、他の人に送らないでください。共用の端末では、入力が終わったら「戻る」を押してください。</div>
+  <div class="hint" id="privateExamsHint">学校HP・募集要項を確認して、自分の受験校と受験日を入力してください。専用リンクは自分だけで使い、他の人に送らないでください。共用の端末では、入力が終わったら「戻る」を押してください。</div>
   <div id="privateExamsMessage" class="message"></div>
   <div id="privateExamList"></div>
   <button class="big-button secondary" id="addPrivateExamBtn" onclick="ScoreAppUi.addPrivateExamRow()">受験校を追加</button>
   <!-- SCORE-EDIT-LOCK-S2: 入力完了 locks the list; after that only the teacher can change it (or allow a re-edit). -->
   <button class="big-button" id="completePrivateExamsBtn" hidden onclick="ScoreAppUi.completePrivateExams()">入力を完了する（この後は自分で変更できません）</button>
   <button class="big-button secondary" id="reloadPrivateExamsBtn" onclick="ScoreAppUi.reloadPrivateExams()">最新の登録内容を再取得</button>
-  <button class="big-button secondary" onclick="ScoreAppUi.backToTestsFromPrivateExams()">戻る</button>
+  <button class="big-button secondary" id="privateExamsBackBtn" onclick="ScoreAppUi.backToTestsFromPrivateExams()">戻る</button>
 </div>
 
 <!-- EXAM-GUIDANCE-STUDENT-VIEW: 中3本人の都立志望校（読み取り専用）。値はすべてサーバーの計算結果。 -->

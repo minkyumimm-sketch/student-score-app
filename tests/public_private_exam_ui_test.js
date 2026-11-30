@@ -470,17 +470,23 @@ async function runPrivateExamTests() {
   // 0-3 Entry point (name search -> student selection)
   {
     const be = makeBackend();
-    const sb = loadSandbox(peHandlers(be));
+    // CAREER-PRIVATE-EXAMS-2 (2026-11-30, spec change): a registered classroom browser now opens the chosen 中3's list with
+    // the entry action (studentId; no B3 token). The former "guidance only" checks PE-1b/1c/1d were moved to this spec.
+    const sb = loadSandbox(peHandlers(be, {
+      getStudentPrivateExamsEntry: (p) => ({ ok: true, studentId: p.studentId, displayName: G3.displayName, examYear: 2027, today: '2026-11-28', maxPrivateExams: 10, privateExams: [], entryState: 'open', editGranted: false })
+    }));
     check_(el(sb, 'showPrivateExamsBtn').hidden === true, 'PE-0 初期表示では導線を出さない');
     await selectFirstSearchResult_(sb, G3.displayName);
     check_(el(sb, 'showPrivateExamsBtn').hidden === false, 'PE-1 中3を選ぶと「私立受験校・受験日を入力する」を表示');
     sb.context.ScoreAppUi.showPrivateExams();
     await tick(8);
-    check_(active(sb, 'private-exams') && /先生から渡された専用リンクで開いてください/.test(el(sb, 'privateExamsMessage').textContent), 'PE-1b 氏名選択から開くと「専用リンクで開いてください」の案内だけ');
-    check_(calls(sb, 'listStudentPrivateExams').length === 0 && cards(sb).length === 0 && el(sb, 'addPrivateExamBtn').hidden === true && el(sb, 'reloadPrivateExamsBtn').hidden === true,
-      'PE-1c 専用リンクなし: 一覧取得の通信なし・入力欄/追加/再取得ボタンなし（studentIdだけでは見られない）');
+    const entryCalls = calls(sb, 'getStudentPrivateExamsEntry');
+    check_(active(sb, 'private-exams') && entryCalls.length === 1 && entryCalls[0].payload.studentId === G3.studentId && !('accessToken' in entryCalls[0].payload),
+      'PE-1b 教室端末で氏名選択から開くと、選んだ生徒の一覧を入口用actionで取得（B3トークンは送らない）');
+    check_(calls(sb, 'listStudentPrivateExams').length === 0 && cards(sb).length === 1 && el(sb, 'addPrivateExamBtn').hidden === false && el(sb, 'privateExamsBackBtn').textContent === 'メニューに戻る',
+      'PE-1c B3のactionは使わず、空の一覧に入力欄1つと「メニューに戻る」');
     sb.context.ScoreAppUi.backToTestsFromPrivateExams();
-    check_(active(sb, 'tests') && el(sb, 'showPrivateExamsBtn').hidden === false, 'PE-1d 案内画面の「戻る」はテスト一覧へ（従来どおり）');
+    check_(active(sb, 'tests') && el(sb, 'showPrivateExamsBtn').hidden === false && cards(sb).length === 0, 'PE-1d 「メニューに戻る」で同じ生徒のメニューへ（入力欄は残さない）');
     sb.context.ScoreAppUi.backToSearch();
     await selectFirstSearchResult_(sb, G1.displayName);
     check_(el(sb, 'showPrivateExamsBtn').hidden === true, 'PE-2 中1では表示しない');

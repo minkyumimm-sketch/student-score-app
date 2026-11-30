@@ -397,8 +397,9 @@
     state.selectedStudent = s;
     resetStudentDependentState_();
     document.getElementById('testsStudentLabel').textContent = s.displayName + ' さん';
-    // B3 (private exams) has its own link: never offered from a student link.
-    document.getElementById('showPrivateExamsBtn').hidden = !isPrivateExamGrade_(s.grade) || isHomeMode_();
+    // CAREER-PRIVATE-EXAMS-2: 中3 on a registered classroom browser and on an 入力可 link of a server with the entry
+    // (features.privateExamsEntry). Never on a 閲覧のみ link (the B3 link has its own screen).
+    applyPrivateExamMenuButton_(s);
     // EXAM-GUIDANCE-STUDENT-VIEW / CAREER-TARGET-SCHOOLS-1: 中3 only. 「都立志望校を入力・確認する」 on a registered classroom
     // browser and on an 入力可 link; 「志望校を見る」 (read-only) on a 閲覧のみ link.
     applyCareerMenuButtons_(s);
@@ -1677,7 +1678,52 @@
   var PRIVATE_EXAM_LINK_PATTERN_ = /^#pe=(pe1_[0-9a-f]{64})$/;
   var PRIVATE_EXAM_ACCESS_DENIED_CODE_ = 'PRIVATE_EXAM_ACCESS_DENIED';
   var PRIVATE_EXAM_LINK_REQUIRED_MESSAGE_ = '私立受験校・受験日の入力は、先生から渡された専用リンクで開いてください。';
-  var privateExamAccess_ = null; // { token, displayName } (memory only, never stored anywhere)
+  // CAREER-PRIVATE-EXAMS-2 (2026-11-30): the same screen also opens for the chosen student:
+  //   { kind: 'link', token, displayName }       : the B3 link (#pe=), the B3 actions with accessToken (as before)
+  //   { kind: 'student', studentId, displayName } : a registered classroom browser (the chosen active 中3) or the student's own
+  //                                                 入力可 link; the entry actions with studentId (api.js adds the classroom
+  //                                                 session or the link token; the server forces the link's student).
+  // Both read and write the same list (student_private_exams), 入力完了 and the teacher's re-edit permission on the server.
+  var privateExamAccess_ = null; // memory only, never stored anywhere
+  var PRIVATE_EXAM_LINK_ACTIONS_ = { list: 'listStudentPrivateExams', save: 'saveStudentPrivateExam', del: 'deleteStudentPrivateExam', complete: 'completeStudentPrivateExams' };
+  var PRIVATE_EXAM_ENTRY_ACTIONS_ = { list: 'getStudentPrivateExamsEntry', save: 'saveStudentPrivateExamEntry', del: 'deleteStudentPrivateExamEntry', complete: 'completeStudentPrivateExamsEntry' };
+  var PRIVATE_EXAM_LINK_HINT_ = '学校HP・募集要項を確認して、自分の受験校と受験日を入力してください。専用リンクは自分だけで使い、他の人に送らないでください。共用の端末では、入力が終わったら「戻る」を押してください。';
+  var PRIVATE_EXAM_ENTRY_HINT_ = '学校HP・募集要項を確認して、自分の受験校と受験日を1校ずつ入力・保存してください（最大10校）。全部そろったら「入力を完了する」を押してください。';
+
+  function privateExamPost_(access, op, extra) {
+    var isLink = access.kind === 'link';
+    var payload = Object.assign({}, extra || {}, isLink ? { accessToken: access.token } : { studentId: access.studentId });
+    return ScoreApi.post((isLink ? PRIVATE_EXAM_LINK_ACTIONS_ : PRIVATE_EXAM_ENTRY_ACTIONS_)[op], payload).then(function (result) {
+      // A list of another student is never shown (the server always names the student it answered for).
+      if (!isLink && result && result.ok && result.studentId !== access.studentId) return { ok: false, error: '読み込めませんでした。' };
+      return result;
+    });
+  }
+  // The credential was refused: the B3 link drops its token here; a student link / the classroom registration was already
+  // ended by HomeAuth / ClassroomAuth (their handlers reset the screen). Returns true when nothing else should be shown.
+  function privateExamDenied_(access, result) {
+    if (!result || result.ok) return false;
+    if (access.kind === 'link') {
+      if (result.errorCode !== PRIVATE_EXAM_ACCESS_DENIED_CODE_) return false;
+      handlePrivateExamAccessDenied_(result);
+      return true;
+    }
+    return !!((window.HomeAuth && window.HomeAuth.isDenied(result)) || (window.ClassroomAuth && window.ClassroomAuth.isDenied(result)));
+  }
+  function privateExamsEntryAvailable_() {
+    if (isHomeMode_()) return homeCanEnter_() && !!(homeStudent_ && homeStudent_.features && homeStudent_.features.privateExamsEntry === true);
+    return PAGE_ === 'classroom' && !linkPageMode_;
+  }
+  function applyPrivateExamMenuButton_(s) {
+    var btn = document.getElementById('showPrivateExamsBtn');
+    if (btn) btn.hidden = !(s && isPrivateExamGrade_(s.grade) && privateExamsEntryAvailable_());
+  }
+  function applyPrivateExamScreenTexts_(kind) {
+    var hint = document.getElementById('privateExamsHint');
+    if (hint) hint.textContent = kind === 'student' ? PRIVATE_EXAM_ENTRY_HINT_ : PRIVATE_EXAM_LINK_HINT_;
+    var back = document.getElementById('privateExamsBackBtn');
+    if (back) back.textContent = kind === 'student' ? 'メニューに戻る' : '戻る';
+  }
 
   function clearPrivateExamAccess_() {
     privateExamAccess_ = null;
@@ -1718,7 +1764,8 @@
       showMessage('privateExamsMessage', '', 'この専用リンクは使えません。先生から渡された最新の専用リンクで開いてください。');
       return true;
     }
-    privateExamAccess_ = { token: link.token, displayName: '' };
+    privateExamAccess_ = { kind: 'link', token: link.token, displayName: '' };
+    applyPrivateExamScreenTexts_('link');
     loadPrivateExams_('');
     return true;
   }
@@ -1765,8 +1812,10 @@
   }
 
   // A response counts only if the same link (token) is still in use and seq matches (ignore late responses after switch/back).
-  function isPrivateExamResponseCurrent_(token, seq) {
-    return !!privateExamAccess_ && privateExamAccess_.token === token && state.privateExams.seq === seq;
+  // CAREER-PRIVATE-EXAMS-2: the same access object (a new one per opening), and for the chosen student the same student.
+  function isPrivateExamResponseCurrent_(access, seq) {
+    if (!privateExamAccess_ || privateExamAccess_ !== access || state.privateExams.seq !== seq) return false;
+    return access.kind !== 'student' || (!!state.selectedStudent && state.selectedStudent.studentId === access.studentId);
   }
 
   function privateExamDraftRow_() {
@@ -1905,22 +1954,30 @@
     reloadBtn.disabled = pe.busy;
   }
 
-  // From name search -> student selection (中3): without a per-student link nothing can be viewed or entered,
-  // so only show guidance (no API calls).
+  // CAREER-PRIVATE-EXAMS-2: from the chosen student's menu (registered classroom browser / 入力可 link) the list of that student
+  // opens here. Anywhere else (no entry on this page or server) only the guidance is shown (no API calls).
   function showPrivateExams() {
-    if (!state.selectedStudent || !isPrivateExamGrade_(state.selectedStudent.grade)) return;
+    var s = state.selectedStudent;
+    if (!s || !isPrivateExamGrade_(s.grade)) return;
     resetPrivateExamsForNewStudent_();
-    document.getElementById('privateExamsStudentLabel').textContent = state.selectedStudent.displayName + ' さん';
-    document.getElementById('showPrivateExamsBtn').hidden = false; // resetで隠れた導線を元に戻す（同じ生徒のまま）
+    clearPrivateExamAccess_();
+    document.getElementById('privateExamsStudentLabel').textContent = s.displayName + ' さん';
+    applyPrivateExamMenuButton_(s); // resetで隠れた導線を元に戻す（同じ生徒のまま）
+    applyPrivateExamScreenTexts_('student');
     goToStep('private-exams');
-    renderPrivateExams_();
-    showMessage('privateExamsMessage', 'info', PRIVATE_EXAM_LINK_REQUIRED_MESSAGE_);
+    if (!privateExamsEntryAvailable_()) {
+      renderPrivateExams_();
+      showMessage('privateExamsMessage', 'info', PRIVATE_EXAM_LINK_REQUIRED_MESSAGE_);
+      return;
+    }
+    privateExamAccess_ = { kind: 'student', studentId: s.studentId, displayName: s.displayName };
+    loadPrivateExams_('');
   }
 
   // Re-read the list over POST (with the token) and rebuild the screen from the server (unsaved input is discarded).
   function loadPrivateExams_(noticeText, noticeType) {
     if (!privateExamAccess_) return;
-    var token = privateExamAccess_.token;
+    var access = privateExamAccess_;
     var pe = state.privateExams;
     pe.seq = ++privateExamRequestSeq_;
     var seq = pe.seq;
@@ -1929,13 +1986,10 @@
     pe.rows = [];
     renderPrivateExams_();
     showMessage('privateExamsMessage', 'info', '登録内容を読み込み中…');
-    ScoreApi.post('listStudentPrivateExams', { accessToken: token }).then(function (result) {
-      if (!isPrivateExamResponseCurrent_(token, seq)) return;
+    privateExamPost_(access, 'list').then(function (result) {
+      if (!isPrivateExamResponseCurrent_(access, seq)) return;
       pe.busy = false;
-      if (!result.ok && result.errorCode === PRIVATE_EXAM_ACCESS_DENIED_CODE_) {
-        handlePrivateExamAccessDenied_(result);
-        return;
-      }
+      if (privateExamDenied_(access, result)) return;
       if (!result.ok) {
         // 通信失敗・server拒否のどちらでも「0件」とはみなさない（追加・保存の導線を出さない）。
         renderPrivateExams_();
@@ -1946,7 +2000,7 @@
       pe.today = result.today;
       pe.maxPrivateExams = result.maxPrivateExams;
       if (typeof result.displayName === 'string' && result.displayName) {
-        privateExamAccess_.displayName = result.displayName;
+        access.displayName = result.displayName;
         document.getElementById('privateExamsStudentLabel').textContent = result.displayName + ' さん';
       }
       pe.rows = (result.privateExams || []).map(privateExamRowFromServer_);
@@ -1981,18 +2035,15 @@
       return;
     }
     if (!window.confirm('入力を完了すると、この一覧は自分では変更できなくなります（修正は先生に頼みます）。完了しますか？')) return;
-    var token = privateExamAccess_.token;
+    var access = privateExamAccess_;
     var seq = pe.seq;
     pe.busy = true;
     renderPrivateExams_();
     showMessage('privateExamsMessage', 'info', '送信中…');
-    ScoreApi.post('completeStudentPrivateExams', { accessToken: token }).then(function (result) {
-      if (!isPrivateExamResponseCurrent_(token, seq)) return;
+    privateExamPost_(access, 'complete').then(function (result) {
+      if (!isPrivateExamResponseCurrent_(access, seq)) return;
       pe.busy = false;
-      if (!result.ok && result.errorCode === PRIVATE_EXAM_ACCESS_DENIED_CODE_) {
-        handlePrivateExamAccessDenied_(result);
-        return;
-      }
+      if (privateExamDenied_(access, result)) return;
       if (!result.ok) {
         // Unknown result or a clear rejection: show the server's current state instead of sending again.
         loadPrivateExams_(isAmbiguousNetworkFailure_(result) ? PRIVATE_EXAM_AMBIGUOUS_MESSAGE : result.error);
@@ -2066,21 +2117,18 @@
       renderPrivateExams_();
       return;
     }
-    var token = privateExamAccess_.token;
+    var access = privateExamAccess_;
     var seq = pe.seq;
-    var payload = { accessToken: token, schoolName: schoolName, courseName: String(row.courseName || '').trim(), examDate: examDate };
+    var payload = { schoolName: schoolName, courseName: String(row.courseName || '').trim(), examDate: examDate };
     if (row.privateExamId) payload.privateExamId = row.privateExamId;
     row.message = '';
     pe.busy = true;
     renderPrivateExams_();
     showMessage('privateExamsMessage', 'info', '保存中…');
-    ScoreApi.post('saveStudentPrivateExam', payload).then(function (result) {
-      if (!isPrivateExamResponseCurrent_(token, seq)) return;
+    privateExamPost_(access, 'save', payload).then(function (result) {
+      if (!isPrivateExamResponseCurrent_(access, seq)) return;
       pe.busy = false;
-      if (!result.ok && result.errorCode === PRIVATE_EXAM_ACCESS_DENIED_CODE_) {
-        handlePrivateExamAccessDenied_(result);
-        return;
-      }
+      if (privateExamDenied_(access, result)) return;
       if (!result.ok) {
         if (isAmbiguousNetworkFailure_(result)) {
           // 保存されたかどうか分からない。自動再送はせず、serverの登録内容を読み直して見せる。
@@ -2113,18 +2161,15 @@
       return;
     }
     if (!window.confirm('この受験校の登録を削除しますか？')) return;
-    var token = privateExamAccess_.token;
+    var access = privateExamAccess_;
     var seq = pe.seq;
     pe.busy = true;
     renderPrivateExams_();
     showMessage('privateExamsMessage', 'info', '削除中…');
-    ScoreApi.post('deleteStudentPrivateExam', { accessToken: token, privateExamId: row.privateExamId }).then(function (result) {
-      if (!isPrivateExamResponseCurrent_(token, seq)) return;
+    privateExamPost_(access, 'del', { privateExamId: row.privateExamId }).then(function (result) {
+      if (!isPrivateExamResponseCurrent_(access, seq)) return;
       pe.busy = false;
-      if (!result.ok && result.errorCode === PRIVATE_EXAM_ACCESS_DENIED_CODE_) {
-        handlePrivateExamAccessDenied_(result);
-        return;
-      }
+      if (privateExamDenied_(access, result)) return;
       if (!result.ok) {
         if (isAmbiguousNetworkFailure_(result)) {
           loadPrivateExams_(PRIVATE_EXAM_AMBIGUOUS_MESSAGE);
@@ -2142,15 +2187,17 @@
 
   // "Back": if the screen was opened from the per-student link, discard the token and return to the first screen
   // (on a shared tablet the next person gets no access). If it was opened from the name search, go back to the test list as before.
+  // CAREER-PRIVATE-EXAMS-2: the classroom and an 入力可 link go back to the same student's menu (unsent input is discarded);
+  // the B3 link ends as before.
   function backToTestsFromPrivateExams() {
-    if (privateExamAccess_ || !state.selectedStudent) {
+    if ((privateExamAccess_ && privateExamAccess_.kind === 'link') || !state.selectedStudent) {
       clearPrivateExamAccess_();
       resetAll();
       return;
     }
+    clearPrivateExamAccess_();
     resetPrivateExamsForNewStudent_();
-    var btn = document.getElementById('showPrivateExamsBtn');
-    if (btn && state.selectedStudent) btn.hidden = !isPrivateExamGrade_(state.selectedStudent.grade);
+    applyPrivateExamMenuButton_(state.selectedStudent);
     renderTestList();
     goToStep('tests');
   }
@@ -2765,7 +2812,8 @@
         return;
       }
       homeStudent_ = { studentId: String(result.student.studentId), displayName: String(result.student.displayName || ''), grade: String(result.student.grade || ''),
-        features: { targetSchoolsEntry: !!(result.features && result.features.targetSchoolsEntry === true) } }; // CAREER-TARGET-SCHOOLS-1
+        features: { targetSchoolsEntry: !!(result.features && result.features.targetSchoolsEntry === true), // CAREER-TARGET-SCHOOLS-1
+          privateExamsEntry: !!(result.features && result.features.privateExamsEntry === true) } }; // CAREER-PRIVATE-EXAMS-2
       window.HomeAuth.setAccess(result.access); // STUDENT-LINK-ENTRY: 'entry' only when the server says so
       showMessage('homeMessage', '', '');
       returnToHomeStudent_();

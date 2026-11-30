@@ -333,7 +333,8 @@ function peList(state, rows, granted) { return { ok: true, displayName: '合成�
   {
     const app = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
-    check_(/id="completePrivateExamsBtn"[^>]*hidden/.test(html) && /ScoreApi\.post\('completeStudentPrivateExams', \{ accessToken: token \}\)/.test(app), 'L7-1 入力完了ボタンは初期非表示・POSTはaccessTokenだけ');
+    check_(/id="completePrivateExamsBtn"[^>]*hidden/.test(html) && /privateExamPost_\(access, 'complete'\)/.test(app) && /complete: 'completeStudentPrivateExams' \}/.test(app) && /isLink \? \{ accessToken: access\.token \} : \{ studentId: access\.studentId \}/.test(app),
+      'L7-1 入力完了ボタンは初期非表示・B3のPOSTはaccessTokenだけ（CAREER-PRIVATE-EXAMS-2: 教室・入力可リンクはstudentIdで別action）');
     check_(!/ScoreApi\.(get|read)\('completeStudentPrivateExams'/.test(app), 'L7-2 入力完了をGET/readで送らない');
   }
   console.log('=== edit_lock_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');
