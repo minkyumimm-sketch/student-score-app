@@ -2559,6 +2559,7 @@
       if (!careerCurrent_(seq, studentId)) return;
       careerSetBusy_(false);
       if (result && result.ok && result.entry && result.entry.studentId === studentId) {
+        showMessage('careerConfirmMessage', '', ''); // the confirm screen is left; don't keep 「保存中…」 there
         c.entry = result.entry;
         c.loaded = true;
         c.draft = null;
@@ -2576,6 +2577,7 @@
         showMessage('careerConfirmMessage', '', result.error);
         return;
       }
+      showMessage('careerConfirmMessage', '', '');
       goToStep('career-targets');
       var notice = !result || isAmbiguousNetworkFailure_(result) ? CAREER_AMBIGUOUS_MESSAGE_
         : (code === 'CONFLICT' ? '別の画面（先生など）で志望校が変更されていました。最新の内容を表示しています。もう一度選んでください。' : result.error);
