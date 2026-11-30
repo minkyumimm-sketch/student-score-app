@@ -2242,8 +2242,10 @@
 
   function showTargetSchools() {
     // CAREER-TARGET-SCHOOLS-1: also from the classroom (「内申・必要当日点を見る」 on the entry list). The server decides.
-    if (!state.selectedStudent || state.selectedStudent.grade !== '中3') return;
+    if (!state.selectedStudent || CAREER_GRADES_.indexOf(state.selectedStudent.grade) === -1) return;
     if (!isHomeMode_() && !careerEntryAvailable_()) return;
+    // CAREER-GRADES-3: 中1・中2 only where they can enter (classroom / 入力可 link of a server with it); 閲覧のみ keeps 中3 only.
+    if (state.selectedStudent.grade !== '中3' && !(careerEntryAvailable_() && careerGradeAvailable_(state.selectedStudent.grade))) return;
     var HV = window.ScoreHistoryView;
     var studentId = state.selectedStudent.studentId;
     targetSchoolsSeq_ += 1;
@@ -2296,6 +2298,25 @@
     done: '入力完了（登録済み）です。変更したいときは先生に伝えてください。',
     granted: '先生が1回だけ修正を許可しています。変更して「変更を確定する」を押すと、再び変更できなくなります。'
   };
+  // CAREER-GRADES-3 (2026-11-30): 中1・中2 too. Their list (own entrance year) is saved with 「志望校を保存」 and stays changeable
+  // at the next career talk (no 入力完了; entry.completionRequired === false). A list the teacher entered or closed stays locked.
+  var CAREER_GRADES_ = ['中1', '中2', '中3'];
+  var CAREER_STATUS_TEXT_LOWER_ = {
+    empty: '未登録です。「志望校を選ぶ・変更する」から選んでください。',
+    editing: '保存済みです。次の面談などで、いつでも変更できます。',
+    done: '登録済みです。変更したいときは先生に伝えてください。',
+    granted: CAREER_STATUS_TEXT_.granted
+  };
+  function careerLowerGrade_() {
+    var e = state.career && state.career.entry;
+    return !!e && e.completionRequired === false;
+  }
+  function careerGradeAvailable_(grade) {
+    if (grade === '中3') return true;
+    if (CAREER_GRADES_.indexOf(grade) === -1) return false;
+    if (isHomeMode_()) return !!(homeStudent_ && homeStudent_.features && homeStudent_.features.targetSchoolsLowerGrades === true);
+    return true;
+  }
   var CAREER_MISSING_MESSAGE_ = '一覧にない学校・学科は先生に伝えてください。この欄は空けたまま保存できます。';
   var CAREER_AMBIGUOUS_MESSAGE_ = '保存の結果を確認できませんでした。最新の内容を表示しています。登録内容を確認してください。';
   var careerSeq_ = 0;
@@ -2313,7 +2334,7 @@
   function applyCareerMenuButtons_(s) {
     var is3 = !!s && s.grade === '中3';
     var entryBtn = document.getElementById('showCareerTargetsBtn');
-    if (entryBtn) entryBtn.hidden = !(is3 && careerEntryAvailable_());
+    if (entryBtn) entryBtn.hidden = !(!!s && careerGradeAvailable_(s.grade) && careerEntryAvailable_()); // CAREER-GRADES-3: 中1〜中3
     var viewBtn = document.getElementById('showTargetSchoolsBtn');
     // 閲覧のみ link (and an 入力可 link on a server without the entry): the read-only 「志望校を見る」 as before.
     if (viewBtn) viewBtn.hidden = !(is3 && isHomeMode_() && !(entryBtn && !entryBtn.hidden));
@@ -2363,7 +2384,7 @@
 
   function showCareerTargets() {
     var s = state.selectedStudent;
-    if (!s || s.grade !== '中3' || !careerEntryAvailable_()) return;
+    if (!s || !careerGradeAvailable_(s.grade) || !careerEntryAvailable_()) return; // CAREER-GRADES-3: 中1〜中3
     resetCareer_();
     applyCareerMenuButtons_(s);
     state.career.studentId = s.studentId;
@@ -2409,7 +2430,7 @@
     list.innerHTML = '';
     var e = c.loaded ? c.entry : null;
     var status = document.getElementById('careerStatus');
-    if (status) status.textContent = e ? (CAREER_STATUS_TEXT_[e.status] || '') : '';
+    if (status) status.textContent = e ? ((careerLowerGrade_() ? CAREER_STATUS_TEXT_LOWER_ : CAREER_STATUS_TEXT_)[e.status] || '') : '';
     if (e) {
       careerDraftFromEntry_(e).forEach(function (slot, i) {
         var row = document.createElement('div');
@@ -2426,7 +2447,7 @@
     var editBtn = document.getElementById('careerEditBtn');
     if (editBtn) editBtn.hidden = !(e && e.editable === true);
     var completeBtn = document.getElementById('careerCompleteBtn');
-    if (completeBtn) completeBtn.hidden = !(e && e.status === 'editing');
+    if (completeBtn) completeBtn.hidden = !(e && e.status === 'editing' && e.completionRequired !== false); // none below 中3
   }
 
   function careerReload() {
@@ -2597,10 +2618,12 @@
       row.appendChild(b);
       rows.appendChild(row);
     });
+    var lower = careerLowerGrade_();
     document.getElementById('careerConfirmHint').textContent = granted
       ? '先生の許可による修正です。「変更を確定する」を押すと保存され、その後は再び変更できません。'
-      : 'この内容で保存します（下書き）。「入力を完了する」を押すまで、あとから変更できます。';
-    document.getElementById('careerSaveBtn').textContent = granted ? '変更を確定する（保存後は再び変更できません）' : '保存する';
+      : (lower ? 'この内容で志望校を保存します。次の面談などで、あとから何度でも変更できます。'
+        : 'この内容で保存します（下書き）。「入力を完了する」を押すまで、あとから変更できます。');
+    document.getElementById('careerSaveBtn').textContent = granted ? '変更を確定する（保存後は再び変更できません）' : (lower ? '志望校を保存' : '保存する');
     showMessage('careerConfirmMessage', '', '');
     goToStep('career-confirm');
   }
@@ -2635,8 +2658,9 @@
         renderCareerList_();
         goToStep('career-targets');
         var text = result.entry.reedited ? '変更を確定しました。これ以降の変更は先生に伝えてください。'
-          : (result.entry.saved ? '保存しました（下書き）。' + (result.entry.canComplete ? '内容がよければ「入力を完了する」を押してください。' : '')
-            : '変更はありませんでした。');
+          : (!result.entry.saved ? '変更はありませんでした。'
+            : (result.entry.completionRequired === false ? '志望校を保存しました。次の面談などで、いつでも変更できます。' // CAREER-GRADES-3
+              : '保存しました（下書き）。' + (result.entry.canComplete ? '内容がよければ「入力を完了する」を押してください。' : '')));
         showMessage('careerMessage', 'success', text);
         return;
       }
@@ -3234,6 +3258,7 @@
       homeStudent_ = { studentId: String(result.student.studentId), displayName: String(result.student.displayName || ''), grade: String(result.student.grade || ''),
         features: { targetSchoolsEntry: !!(result.features && result.features.targetSchoolsEntry === true), // CAREER-TARGET-SCHOOLS-1
           privateExamsEntry: !!(result.features && result.features.privateExamsEntry === true), // CAREER-PRIVATE-EXAMS-2
+          targetSchoolsLowerGrades: !!(result.features && result.features.targetSchoolsLowerGrades === true), // CAREER-GRADES-3
           provisionalGradeEntry: !!(result.features && result.features.provisionalGradeEntry === true) } }; // CAREER-GRADES-3
       window.HomeAuth.setAccess(result.access); // STUDENT-LINK-ENTRY: 'entry' only when the server says so
       showMessage('homeMessage', '', '');

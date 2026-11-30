@@ -1,4 +1,4 @@
-// CAREER-GRADES-3 (2026-11-30), part 1: Public UI of the 中3 仮評定 (and its block in the 中3 view).
+// CAREER-GRADES-3 (2026-11-30): Public UI of the 中3 仮評定 and the 中1・中2 都立志望校 / view.
 // Harness copied from tests/public_open_access_ui_test.js (fake DOM from the real index.html, the real config.js /
 // device-auth.js / classroom-auth.js / api.js / history-view.js / app.js in node:vm, a fetch mock whose handlers may answer
 // later). Synthetic students, schools and links only; no network, no real data.
@@ -525,6 +525,51 @@ function loadWithSelects(h, opts) {
     await tick(10);
     check_(activeStep(sb) === 'grade-form', 'P22 過年度（中2）の正式評定は従来どおり開ける');
   }
+  // ---- L: 中1・中2の都立志望校
+  {
+    const srv = makeCareerServer();
+    const sb = loadWithSelects(handlers(lowerCareer(srv, '中2', 2028)));
+    await tick(6);
+    await pick(sb, 0); // 中2
+    check_(el(sb, 'showCareerTargetsBtn').hidden === false && el(sb, 'showTargetSchoolsBtn').hidden === true, 'L1 教室端末の中2に「都立志望校を入力・確認する」');
+    sb.context.ScoreAppUi.showCareerTargets();
+    await tick(10);
+    check_(/未登録/.test(el(sb, 'careerStatus').textContent) && el(sb, 'careerCompleteBtn').hidden === true, 'L2 中2の一覧：入力完了のボタンは出さない');
+    sb.context.ScoreAppUi.careerStartEdit();
+    typeSchool(sb, 0, 'A高校'); pickCandidate(sb, 0);
+    typeSchool(sb, 2, 'C高校'); pickCandidate(sb, 2);
+    sb.context.ScoreAppUi.careerToConfirm();
+    check_(el(sb, 'careerSaveBtn').textContent === '志望校を保存' && /何度でも変更できます/.test(el(sb, 'careerConfirmHint').textContent), 'L3 確認：「志望校を保存」（あとから何度でも変更できる）');
+    sb.context.ScoreAppUi.careerSave();
+    await tick(10);
+    const sv = calls(sb, 'saveStudentTargetSchools');
+    check_(sv.length === 1 && sv[0].payload.slots.map((x) => x.programId ? x.priority : '').join(',') === '1,,3' && /いつでも変更できます/.test(el(sb, 'careerMessage').textContent) &&
+      /いつでも変更できます/.test(el(sb, 'careerStatus').textContent) && el(sb, 'careerCompleteBtn').hidden === true && el(sb, 'careerEditBtn').hidden === false,
+    'L4 第1と第3だけを順位を保って保存し、次も変更できる（入力完了なし）');
+    sb.context.ScoreAppUi.careerStartEdit();
+    typeSchool(sb, 1, 'B高校'); pickCandidate(sb, 1); programsIn(slotCards(sb)[1]).children[1].click();
+    sb.context.ScoreAppUi.careerToConfirm();
+    sb.context.ScoreAppUi.careerSave();
+    await tick(10);
+    check_(calls(sb, 'saveStudentTargetSchools').length === 2 && /いつでも変更できます/.test(el(sb, 'careerMessage').textContent), 'L5 次の面談で志望を変えて保存し直せる');
+    // links: 中2 needs features.targetSchoolsLowerGrades
+    const HSE = 'hs1_' + '6a'.repeat(32);
+    const v2 = (features, access) => (p) => (p.homeToken === HSE ? Object.assign({ ok: true, student: { studentId: 'S9001', displayName: '合成生徒A', grade: '中2' }, expiresAt: '2027-11-27T00:00:00.000Z', access: access || 'entry' }, { features: features }) : { ok: false, errorCode: 'HOME_ACCESS_DENIED' });
+    const sbL = loadWithSelects(handlers(Object.assign({}, lowerCareer(srv, '中2', 2028), { verifyHomeAccess: v2({ targetSchoolsEntry: true, targetSchoolsLowerGrades: true }) })), { hash: '#hs=' + HSE, classroomEnv: { page: 'link', classroom: false } });
+    await tick(12);
+    const sbOld = loadWithSelects(handlers(Object.assign({}, lowerCareer(srv, '中2', 2028), { verifyHomeAccess: v2({ targetSchoolsEntry: true }) })), { hash: '#hs=' + HSE, classroomEnv: { page: 'link', classroom: false } });
+    await tick(12);
+    const sbView = loadWithSelects(handlers(Object.assign({}, lowerCareer(srv, '中2', 2028), { verifyHomeAccess: v2({ targetSchoolsEntry: true, targetSchoolsLowerGrades: true }, 'view') })), { hash: '#hs=' + HSE, classroomEnv: { page: 'link', classroom: false } });
+    await tick(12);
+    check_(el(sbL, 'showCareerTargetsBtn').hidden === false && el(sbOld, 'showCareerTargetsBtn').hidden === true && el(sbView, 'showCareerTargetsBtn').hidden === true &&
+      el(sbView, 'showTargetSchoolsBtn').hidden === true && el(sbOld, 'showTargetSchoolsBtn').hidden === true,
+    'L6 中2の入力可リンクは対応したGASだけ。閲覧のみリンクの中2は従来どおり志望校のボタンなし');
+    sbView.context.ScoreAppUi.showTargetSchools();
+    await tick(6);
+    check_(calls(sbView, 'getStudentTargetSchoolsView').length === 0, 'L7 閲覧のみリンクの中2は表示の取得も送らない');
+    check_(el(sb, 'showPrivateExamsBtn').hidden === true && el(sbL, 'showPrivateExamsBtn').hidden === true && el(sbL, 'showProvisionalBtn').hidden === true,
+      'L8 中2には私立受験校・仮評定のボタンを出さない（私立の権限は変えない）');
+  }
   // ---- V: 表示（history-view.js）
   {
     const sb = loadWithSelects(handlers({}));
@@ -532,6 +577,22 @@ function loadWithSelects(h, opts) {
     const HV = sb.context.ScoreHistoryView;
     const doc = sb.document;
     const req = (raw, max, extra) => Object.assign({ status: 'OK', requiredRawScore: raw, rawScoreMax: max, message: '60％合格目安まで、当日5科で最低' + raw + '点（' + max + '点満点）が必要です。', reasons: [], targetIncludesEsatj: false, esatjUsed: null }, extra || {});
+    const lowerView = {
+      examYear: 2028, today: '2026-11-30', studentGrade: '中2', lowerGrade: true, estimateTitle: '今の成績が中3まで続いた場合の目安', standardModel: '標準方式での試算（5教科・学力検査7：調査書3）',
+      targetLabel: '60％合格目安', esatjUsed: null,
+      grade: { year: 2026, grade: '中2', term: '前期', label: '中2・前期（2026年度）', isComplete: true, sonNaishin: 36, kansanNaishin: 52, referenceScore300: 240 },
+      targetSchools: [
+        { priority: 1, displayName: '合成都立A高校 普通科', requirement: req(329, 500), materialYear: 2027 },
+        { priority: 2, displayName: '合成都立B高校 普通科', requirement: { status: 'NOT_COMPUTABLE', requiredRawScore: null, rawScoreMax: null, message: '', reasons: ['この学校・学科の入試方式がまだ登録されていません。'], targetIncludesEsatj: null, esatjUsed: null }, materialYear: null }
+      ]
+    };
+    const t1 = flatten(HV.buildTargetSchoolsView(doc, lowerView));
+    check_(/今の成績が中3まで続いた場合の目安/.test(t1) && /標準方式での試算/.test(t1) && /使用した内申：中2・前期/.test(t1) && /52点/.test(t1) && /240点/.test(t1) &&
+      /調査書点の目安/.test(t1), 'V1 中1・中2：「今の成績が中3まで続いた場合の目安」「標準方式での試算」「使用した内申：中2・前期」・52/65・240/300');
+    check_(/2028年度入試を予定／2027年度資料で試算/.test(t1) && /329点（500点満点）/.test(t1) && /算出できません/.test(t1) && /入試方式がまだ登録されていません/.test(t1),
+      'V2 学校別：両年度を表示して過年度資料で329/500、資料がなければ理由');
+    const noGrade = flatten(HV.buildTargetSchoolsView(doc, Object.assign({}, lowerView, { grade: null, targetSchools: [] })));
+    check_(/内申点（9教科評定）を入力する/.test(noGrade) && /志望校はこのまま保存・変更できます/.test(noGrade), 'V3 評定がなければ既存の内申入力へ案内（志望校はそのまま使える）');
     const g3 = {
       examYear: 2027, today: '2026-11-30', studentGrade: '中3', targetLabel: '60％合格目安', esatjUsed: null, grade: null,
       provisional: { label: '中3 仮評定による参考値', schoolYear: 2026, subjects: null, totals: { total3: { value: null }, total5: { value: 20 }, totalSub4: { value: 16 }, total9: { value: 36 } }, sonNaishin: 36, kansanNaishin: 52, kansanMax: 65, referenceScore300: 240, status: 'complete' },

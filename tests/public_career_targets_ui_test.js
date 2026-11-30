@@ -293,7 +293,8 @@ const listText = (sb) => el(sb, 'careerList').children.map((r) => r.children.map
     const sb = loadSandbox(handlers(srv.handlers));
     await tick(6);
     await pick(sb, 0); // 中2
-    check_(el(sb, 'showCareerTargetsBtn').hidden === true && el(sb, 'showTargetSchoolsBtn').hidden === true, 'C1 中2には志望校の入力も表示も出さない');
+    // CAREER-GRADES-3 (2026-11-30, spec change): 中1・中2 also get the entry on a registered classroom browser.
+    check_(el(sb, 'showCareerTargetsBtn').hidden === false && el(sb, 'showTargetSchoolsBtn').hidden === true, 'C1 中2にも教室では「都立志望校を入力・確認する」（CAREER-GRADES-3）・読み取り専用の「志望校を見る」は出さない');
     sb.context.ScoreAppUi.backToSearch();
     await pick(sb, 1); // 中3
     check_(el(sb, 'showCareerTargetsBtn').hidden === false && el(sb, 'showTargetSchoolsBtn').hidden === true,

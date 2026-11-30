@@ -201,7 +201,7 @@
     return r;
   }
 
-  // CAREER-GRADES-3 (2026-11-30): one school's required score (shared by the formal and the 仮評定 views).
+  // CAREER-GRADES-3 (2026-11-30): one school's required score (shared by the formal, the 仮評定 and the 中1・中2 views).
   function appendRequirement(doc, card, req, label) {
     var r = req || {};
     var name = label || '必要当日点';
@@ -224,19 +224,26 @@
 
   function buildTargetSchoolsView(doc, view) {
     var v = view || {};
+    var lower = v.lowerGrade === true; // CAREER-GRADES-3: 中1・中2
     var box = el(doc, 'div', 'target-view');
-    box.appendChild(el(doc, 'div', 'view-card-title', (v.examYear ? v.examYear + '年 ' : '') + '都立入試'));
+    box.appendChild(el(doc, 'div', 'view-card-title', (v.examYear ? v.examYear + '年 ' : '') + '都立入試' + (lower ? '（入学予定）' : '')));
+    if (lower) {
+      box.appendChild(el(doc, 'div', 'message', v.estimateTitle || '今の成績が中3まで続いた場合の目安'));
+      box.appendChild(el(doc, 'div', 'hint', (v.standardModel || '標準方式での試算') + 'です。特定の学校の確定した点数ではありません。'));
+    }
 
     var gradeCard = el(doc, 'div', 'view-card');
-    gradeCard.appendChild(el(doc, 'div', 'view-card-title', '内申点（正式な評定）'));
+    gradeCard.appendChild(el(doc, 'div', 'view-card-title', lower ? '内申点（今の学年の正式な評定）' : '内申点（正式な評定）'));
     if (!v.grade) {
-      gradeCard.appendChild(el(doc, 'div', 'hint', '中3の正式な評定（前期または後期）がまだ登録されていません。'));
+      gradeCard.appendChild(el(doc, 'div', 'hint', lower
+        ? '今の学年の正式な評定（前期または後期）がまだ登録されていません。メニューの「内申点（9教科評定）を入力する」から入力できます。志望校はこのまま保存・変更できます。'
+        : '中3の正式な評定（前期または後期）がまだ登録されていません。'));
     } else {
-      gradeCard.appendChild(el(doc, 'div', 'hint', '使用した評定：' + v.grade.label));
+      gradeCard.appendChild(el(doc, 'div', 'hint', (lower ? '使用した内申：' : '使用した評定：') + v.grade.label));
       gradeCard.appendChild(summaryRow(doc, '素内申（45点満点）', isNumber(v.grade.sonNaishin) ? v.grade.sonNaishin + '点' : EMPTY));
       gradeCard.appendChild(summaryRow(doc, '換算内申（65点満点）', isNumber(v.grade.kansanNaishin) ? v.grade.kansanNaishin + '点' : EMPTY));
-      gradeCard.appendChild(summaryRow(doc, '調査書点（300点満点換算）', isNumber(v.grade.referenceScore300) ? v.grade.referenceScore300 + '点' : EMPTY));
-      if (v.grade.isComplete !== true) gradeCard.appendChild(el(doc, 'div', 'hint', '9教科がそろっていないため、内申点を算出できません。'));
+      gradeCard.appendChild(summaryRow(doc, lower ? '調査書点の目安（300点満点換算）' : '調査書点（300点満点換算）', isNumber(v.grade.referenceScore300) ? v.grade.referenceScore300 + '点' : EMPTY));
+      if (v.grade.isComplete !== true) gradeCard.appendChild(el(doc, 'div', 'hint', '9教科がそろっていないため、内申点を算出できません（他の学期・学年の評定では補いません）。'));
     }
     box.appendChild(gradeCard);
 
@@ -263,11 +270,14 @@
     schools.forEach(function (t) {
       var card = el(doc, 'div', 'view-card');
       card.appendChild(el(doc, 'div', 'view-card-title', '第' + t.priority + '志望　' + (t.displayName || '')));
+      if (lower && isNumber(t.materialYear) && t.materialYear !== v.examYear) {
+        card.appendChild(el(doc, 'div', 'hint', v.examYear + '年度入試を予定／' + t.materialYear + '年度資料で試算'));
+      }
       appendRequirement(doc, card, t.requirement, pv ? '必要当日点（正式な評定）' : '必要当日点');
       if (pv && t.provisionalRequirement) appendRequirement(doc, card, t.provisionalRequirement, '必要当日点（中3 仮評定による参考値）');
       box.appendChild(card);
     });
-    box.appendChild(el(doc, 'div', 'hint', '必要当日点は' + (v.targetLabel || '合格目安') + 'から計算した参考値です。'));
+    box.appendChild(el(doc, 'div', 'hint', '必要当日点は' + (v.targetLabel || '合格目安') + 'から計算した参考値です。' + (lower ? '標準方式での試算で、資料は年度によって変わります。' : '')));
     return box;
   }
 
