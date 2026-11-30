@@ -267,10 +267,17 @@ function openHandlers(extra) {
     sb.context.ScoreAppUi.backToSearch();
     check_(activeStep(sb) === 'search' && el(sb, 'testList').children.length === 0, 'O1-8 「利用終了・生徒切替」で名前検索へ（前の生徒の一覧を残さない）');
     await pick(sb, 1);
-    check_(el(sb, 'testsStudentLabel').textContent === '合成生徒B さん' && el(sb, 'showTargetSchoolsBtn').hidden === true, 'O1-9 別の生徒へ切り替え（中3でも名前選択では志望校を出さない）');
+    // CAREER-TARGET-SCHOOLS-1 (2026-11-30, spec change): on a registered classroom browser a 中3 student gets
+    // 「都立志望校を入力・確認する」 (the read-only 「志望校を見る」 stays a 閲覧のみ-link button); the view itself is opened from
+    // that list (「内申・必要当日点を見る」) and is sent with the signed classroom session.
+    check_(el(sb, 'testsStudentLabel').textContent === '合成生徒B さん' && el(sb, 'showTargetSchoolsBtn').hidden === true && el(sb, 'showCareerTargetsBtn').hidden === false,
+      'O1-9 別の生徒へ切り替え（中3は名前選択で「都立志望校を入力・確認する」・読み取り専用の「志望校を見る」は出さない）');
     sb.context.ScoreAppUi.showTargetSchools();
     await tick(6);
-    check_(calls(sb, 'getStudentTargetSchoolsView').length === 0 && activeStep(sb) === 'tests', 'O1-10 名前選択から志望校の取得を呼んでも通信しない');
+    const tv = calls(sb, 'getStudentTargetSchoolsView');
+    check_(tv.length === 1 && !('homeToken' in tv[0].payload) && require('./classroom_test_env').verifySession(tv[0].payload, 'getStudentTargetSchoolsView'),
+      'O1-10 教室端末からの志望校の表示は教室の署名付きセッションで送る（生徒リンクなし）');
+    sb.context.ScoreAppUi.backToTestsFromTargetSchools();
   }
 
   // ---- O2: 旧アプリで端末登録済みのブラウザ。旧キーはその項目だけ削除し、以後送らない

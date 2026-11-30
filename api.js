@@ -249,10 +249,13 @@ window.ScoreApi = (function () {
   // SCORE-OPEN-NAME-SELECT: a deviceKey field is never sent, even if a caller passes one.
   var HOME_ACTIONS_ = ['verifyHomeAccess', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory',
     'listStudentSchoolAverages', 'getStudentTargetSchoolsView'];
+  // CAREER-TARGET-SCHOOLS-1 (2026-11-30): + the 中3 都立志望校 entry (入力可 link / classroom); the read-only view
+  // getStudentTargetSchoolsView is also a classroom action now (it stays in HOME_ACTIONS_ for every link).
   var HOME_ENTRY_ACTIONS_ = ['listAvailableTests', 'getGradeHistory', 'isAverageInputMember', 'listAverageInputTests',
-    'getSchoolGradeAverage', 'submitStudentScore', 'saveScoreRank', 'saveGradeHistory', 'saveSchoolGradeAverage'];
+    'getSchoolGradeAverage', 'submitStudentScore', 'saveScoreRank', 'saveGradeHistory', 'saveSchoolGradeAverage',
+    'getStudentTargetSchoolsEntry', 'saveStudentTargetSchools', 'completeStudentTargetSchools'];
   var CLASSROOM_ACTIONS_ = ['searchScoreEntryStudents', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory',
-    'listStudentSchoolAverages', 'checkClassroom'].concat(HOME_ENTRY_ACTIONS_);
+    'listStudentSchoolAverages', 'checkClassroom', 'getStudentTargetSchoolsView'].concat(HOME_ENTRY_ACTIONS_);
   var PRIVATE_EXAM_ACTIONS_ = ['listStudentPrivateExams', 'saveStudentPrivateExam', 'deleteStudentPrivateExam', 'completeStudentPrivateExams'];
   var HOME_READ_ONLY_CODE_ = 'HOME_READ_ONLY';
   var HOME_READ_ONLY_MESSAGE_ = 'このリンクでは確認だけできます（入力・修正はできません）。';

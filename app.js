@@ -187,8 +187,10 @@
   // CLASSROOM-KEY: the screen moves to another person or credential. Requests started before never update the screen
   // (api.js keeps their promises pending), so buttons they disabled are released here and the preloaded list is dropped.
   var BUSY_BUTTON_IDS_ = ['submitScoreBtn', 'saveHistoryRankBtn', 'submitAverageBtn', 'gradeSelectNextBtn', 'gradeConfirmSaveBtn',
-    'gradeConfirmBackBtn', 'gradeConfirmRecheckBtn'];
-  var BUSY_MESSAGE_IDS_ = ['confirmMessage', 'hdRankMessage', 'avgConfirmMessage', 'gradeSelectMessage', 'gradeConfirmMessage', 'testsMessage'];
+    'gradeConfirmBackBtn', 'gradeConfirmRecheckBtn',
+    'careerEditBtn', 'careerCompleteBtn', 'careerReloadBtn', 'careerSaveBtn', 'careerBackToEditBtn', 'careerToConfirmBtn']; // + CAREER-TARGET-SCHOOLS-1
+  var BUSY_MESSAGE_IDS_ = ['confirmMessage', 'hdRankMessage', 'avgConfirmMessage', 'gradeSelectMessage', 'gradeConfirmMessage', 'testsMessage',
+    'careerMessage', 'careerEditMessage', 'careerConfirmMessage'];
   function newRequestEpoch_() {
     if (window.ScoreApi && typeof window.ScoreApi.bumpEpoch === 'function') window.ScoreApi.bumpEpoch();
     clearTimeout(searchTimer);
@@ -227,6 +229,7 @@
     // SCORE-HISTORY-VIEW-1: 前の生徒の内申点・学年平均点の表示も残さない（読み込み中の応答も無効にする）。
     resetHistoryViews_();
     resetTargetSchoolsView_(); // EXAM-GUIDANCE-STUDENT-VIEW
+    resetCareer_(); // CAREER-TARGET-SCHOOLS-1: the previous student's target schools / unsent choices never carry over
     // STUDENT-GRADE-9SUBJECT-PUBLIC-UI-IMPL-1: 生徒を選び直したとき（共用タブレット）に、
     // 前の生徒の評定入力・取得済みrecordを一瞬たりとも引き継がない。
     resetGradeInputForNewStudent_();
@@ -396,9 +399,9 @@
     document.getElementById('testsStudentLabel').textContent = s.displayName + ' さん';
     // B3 (private exams) has its own link: never offered from a student link.
     document.getElementById('showPrivateExamsBtn').hidden = !isPrivateExamGrade_(s.grade) || isHomeMode_();
-    // EXAM-GUIDANCE-STUDENT-VIEW: 志望校は家庭用リンクの中3本人だけ（名前選択では出さない。サーバーもリンクを必須にしている）。
-    var targetBtn = document.getElementById('showTargetSchoolsBtn');
-    if (targetBtn) targetBtn.hidden = !(isHomeMode_() && s.grade === '中3');
+    // EXAM-GUIDANCE-STUDENT-VIEW / CAREER-TARGET-SCHOOLS-1: 中3 only. 「都立志望校を入力・確認する」 on a registered classroom
+    // browser and on an 入力可 link; 「志望校を見る」 (read-only) on a 閲覧のみ link.
+    applyCareerMenuButtons_(s);
     var backToSearchBtn = document.getElementById('backToSearchBtn');
     if (backToSearchBtn) backToSearchBtn.hidden = isHomeMode_(); // SCORE-HOME-ACCESS-S3: no name search from a home link
     if (applyHomeReadOnlyMenu_()) return; // HOME-LINK-READ-ONLY: a home link only shows results (no entry list is loaded)
@@ -424,7 +427,7 @@
   // HOME-LINK-READ-ONLY (2026-11-29): from a home link (#hs=) the menu is for checking results only. Shows the notice and
   // hides the entry parts (test entry list, grade-average / grade / private exam entry). On the normal URL it shows the
   // entry block again (so switching back to name selection restores it). Returns true in home mode.
-  var HOME_READ_ONLY_HIDDEN_IDS_ = ['showAverageInputBtn', 'showGradeInputBtn', 'showPrivateExamsBtn'];
+  var HOME_READ_ONLY_HIDDEN_IDS_ = ['showAverageInputBtn', 'showGradeInputBtn', 'showPrivateExamsBtn', 'showCareerTargetsBtn'];
   // STUDENT-LINK-ENTRY (2026-11-29): only a 閲覧のみ link (the server said access 'view') gets the read-only menu. An
   // 入力・閲覧可 link gets the classroom's entry menu for the student's own records (without the name search / B3).
   function applyHomeReadOnlyMenu_() {
@@ -2169,7 +2172,9 @@
   }
 
   function showTargetSchools() {
-    if (!isHomeMode_() || !state.selectedStudent || state.selectedStudent.grade !== '中3') return;
+    // CAREER-TARGET-SCHOOLS-1: also from the classroom (「内申・必要当日点を見る」 on the entry list). The server decides.
+    if (!state.selectedStudent || state.selectedStudent.grade !== '中3') return;
+    if (!isHomeMode_() && !careerEntryAvailable_()) return;
     var HV = window.ScoreHistoryView;
     var studentId = state.selectedStudent.studentId;
     targetSchoolsSeq_ += 1;
@@ -2183,7 +2188,7 @@
       if (seq !== targetSchoolsSeq_ || !state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
       if (!result || !result.ok || !result.view) {
         if (window.HomeAuth && window.HomeAuth.isDenied(result)) return; // handleHomeDenied_ already ended the page
-        showMessage('targetSchoolsMessage', '', ((result && result.error) || '読み込めませんでした。') + '\nもう一度「志望校を見る」を押してください。');
+        showMessage('targetSchoolsMessage', '', ((result && result.error) || '読み込めませんでした。') + '\n戻ってから、もう一度開いてください。');
         return;
       }
       if (!HV) { showMessage('targetSchoolsMessage', '', '表示できませんでした。ページを開き直してください。'); return; }
@@ -2194,12 +2199,437 @@
 
   function backToTestsFromTargetSchools() {
     var student = state.selectedStudent;
+    var fromCareer = state.career && state.career.viewFrom === 'career' && state.career.studentId && student && state.career.studentId === student.studentId;
     resetTargetSchoolsView_();
-    var btn = document.getElementById('showTargetSchoolsBtn');
-    if (btn && student) btn.hidden = !(isHomeMode_() && student.grade === '中3');
+    applyCareerMenuButtons_(student);
+    if (fromCareer) { // CAREER-TARGET-SCHOOLS-1: back to the same student's entry list
+      state.career.viewFrom = null;
+      renderCareerList_();
+      goToStep('career-targets');
+      return;
+    }
     renderTestList();
     goToStep('tests');
   }
+
+  // ===== CAREER-TARGET-SCHOOLS-1 (2026-11-30): 中3の都立志望校（第1〜第3志望）の入力 =====
+  // Who: a 中3 student chosen on a registered classroom browser, or the student's own 入力可 link (the server forces the
+  // link's student). A 閲覧のみ link keeps 「志望校を見る」 only. Everything (exam year, student, lock, permission) is
+  // decided by the server; this screen only shows what the server returned and sends the 3 slots + the list version.
+  // Flow: 一覧 -> 選ぶ・変更する -> 確認（生徒名・第1〜第3志望） -> 保存 -> 同じ生徒の一覧. A draft may keep a gap
+  // (e.g. 第2 empty, 第3 set); it is never moved up. 入力完了 needs 第1から連続する1〜3校.
+  // Shared tablet: every response is checked against the student and the request number it was made for (and api.js drops
+  // responses from before a student switch), so the previous student's list never reaches the next one.
+  var CAREER_MAX_CANDIDATES_ = 12;
+  var CAREER_STATUS_TEXT_ = {
+    empty: '未登録です。「志望校を選ぶ・変更する」から選んでください。',
+    editing: '入力中（未完了）です。「入力を完了する」を押すまで何度でも変更できます。',
+    done: '入力完了（登録済み）です。変更したいときは先生に伝えてください。',
+    granted: '先生が1回だけ修正を許可しています。変更して「変更を確定する」を押すと、再び変更できなくなります。'
+  };
+  var CAREER_MISSING_MESSAGE_ = '一覧にない学校・学科は先生に伝えてください。この欄は空けたまま保存できます。';
+  var CAREER_AMBIGUOUS_MESSAGE_ = '保存の結果を確認できませんでした。最新の内容を表示しています。登録内容を確認してください。';
+  var careerSeq_ = 0;
+
+  function freshCareerState_() {
+    careerSeq_ = (careerSeq_ || 0) + 1; // may run before this block's own initializers
+    return { seq: careerSeq_, studentId: null, loaded: false, busy: false, entry: null, draft: null, queries: ['', '', ''], viewFrom: null };
+  }
+  state.career = freshCareerState_();
+
+  function careerEntryAvailable_() {
+    if (isHomeMode_()) return homeCanEnter_() && !!(homeStudent_ && homeStudent_.features && homeStudent_.features.targetSchoolsEntry === true);
+    return PAGE_ === 'classroom' && !linkPageMode_;
+  }
+  function applyCareerMenuButtons_(s) {
+    var is3 = !!s && s.grade === '中3';
+    var entryBtn = document.getElementById('showCareerTargetsBtn');
+    if (entryBtn) entryBtn.hidden = !(is3 && careerEntryAvailable_());
+    var viewBtn = document.getElementById('showTargetSchoolsBtn');
+    // 閲覧のみ link (and an 入力可 link on a server without the entry): the read-only 「志望校を見る」 as before.
+    if (viewBtn) viewBtn.hidden = !(is3 && isHomeMode_() && !(entryBtn && !entryBtn.hidden));
+  }
+
+  function resetCareer_() {
+    state.career = freshCareerState_();
+    ['careerList', 'careerSlots', 'careerConfirmRows'].forEach(function (id) { var e = document.getElementById(id); if (e) e.innerHTML = ''; });
+    ['careerStudentLabel', 'careerEditStudentLabel', 'careerConfirmStudent', 'careerStatus'].forEach(function (id) { var e = document.getElementById(id); if (e) e.textContent = ''; });
+    ['careerMessage', 'careerEditMessage', 'careerConfirmMessage'].forEach(function (id) { if (document.getElementById(id)) showMessage(id, '', ''); });
+    var btn = document.getElementById('showCareerTargetsBtn');
+    if (btn) btn.hidden = true;
+  }
+
+  function careerCurrent_(seq, studentId) {
+    var c = state.career;
+    return c.seq === seq && !!state.selectedStudent && state.selectedStudent.studentId === studentId && c.studentId === studentId;
+  }
+  function careerSetBusy_(busy) {
+    state.career.busy = busy;
+    ['careerEditBtn', 'careerCompleteBtn', 'careerReloadBtn', 'careerSaveBtn', 'careerBackToEditBtn', 'careerToConfirmBtn'].forEach(function (id) {
+      var b = document.getElementById(id);
+      if (b) b.disabled = busy;
+    });
+  }
+  function careerNormalize_(text) {
+    var t = String(text || '');
+    if (typeof t.normalize === 'function') t = t.normalize('NFKC');
+    return t.replace(/\s+/g, '').toLowerCase();
+  }
+  function careerSchoolById_(schoolId) {
+    var e = state.career.entry;
+    return (e && e.schools || []).filter(function (s) { return s.schoolId === schoolId; })[0] || null;
+  }
+  function careerSlotText_(slot) {
+    if (!slot || !slot.programId) return '（未選択）';
+    return slot.displayName + (slot.active === false ? '（募集終了・登録済み）' : '');
+  }
+  function careerDraftFromEntry_(entry) {
+    var draft = [];
+    for (var p = 1; p <= entry.maxPriority; p++) {
+      var t = (entry.targetSchools || []).filter(function (x) { return x.priority === p; })[0] || null;
+      draft.push(t ? { schoolId: t.schoolId, programId: t.programId, displayName: t.displayName, active: t.active } : { schoolId: '', programId: '', displayName: '', active: true });
+    }
+    return draft;
+  }
+
+  function showCareerTargets() {
+    var s = state.selectedStudent;
+    if (!s || s.grade !== '中3' || !careerEntryAvailable_()) return;
+    resetCareer_();
+    applyCareerMenuButtons_(s);
+    state.career.studentId = s.studentId;
+    document.getElementById('careerStudentLabel').textContent = s.displayName + ' さん';
+    goToStep('career-targets');
+    loadCareer_('', '');
+  }
+
+  // Reads the list from the server and shows the list screen. Unsent choices are discarded.
+  function loadCareer_(noticeType, noticeText) {
+    var c = state.career;
+    var studentId = c.studentId;
+    if (!studentId) return;
+    c.seq = ++careerSeq_;
+    var seq = c.seq;
+    c.loaded = false;
+    c.entry = null;
+    c.draft = null;
+    renderCareerList_();
+    careerSetBusy_(true);
+    showMessage('careerMessage', 'info', (noticeText ? noticeText + '\n' : '') + '読み込み中…');
+    ScoreApi.read('getStudentTargetSchoolsEntry', { studentId: studentId }).then(function (result) {
+      if (!careerCurrent_(seq, studentId)) return;
+      careerSetBusy_(false);
+      if (!result || !result.ok || !result.entry || result.entry.studentId !== studentId) {
+        if (isHomeMode_() && window.HomeAuth && window.HomeAuth.isDenied(result)) return; // the link session ended
+        renderCareerList_();
+        showMessage('careerMessage', '', (noticeText ? noticeText + '\n' : '') + ((result && result.error) || '読み込めませんでした。') +
+          '\n「最新の内容を読み込み直す」を押してください。直らない場合は先生に伝えてください。');
+        return;
+      }
+      c.loaded = true;
+      c.entry = result.entry;
+      renderCareerList_();
+      showMessage('careerMessage', noticeType || '', noticeText || '');
+    });
+  }
+
+  function renderCareerList_() {
+    var c = state.career;
+    var list = document.getElementById('careerList');
+    if (!list) return;
+    list.innerHTML = '';
+    var e = c.loaded ? c.entry : null;
+    var status = document.getElementById('careerStatus');
+    if (status) status.textContent = e ? (CAREER_STATUS_TEXT_[e.status] || '') : '';
+    if (e) {
+      careerDraftFromEntry_(e).forEach(function (slot, i) {
+        var row = document.createElement('div');
+        row.className = 'summary-row career-row';
+        var a = document.createElement('span');
+        a.textContent = '第' + (i + 1) + '志望';
+        var b = document.createElement('span');
+        b.textContent = careerSlotText_(slot);
+        row.appendChild(a);
+        row.appendChild(b);
+        list.appendChild(row);
+      });
+    }
+    var editBtn = document.getElementById('careerEditBtn');
+    if (editBtn) editBtn.hidden = !(e && e.editable === true);
+    var completeBtn = document.getElementById('careerCompleteBtn');
+    if (completeBtn) completeBtn.hidden = !(e && e.status === 'editing');
+  }
+
+  function careerReload() {
+    if (state.career.busy || !state.career.studentId) return;
+    loadCareer_('', '');
+  }
+
+  // ---- 選ぶ・変更する
+  function careerStartEdit() {
+    var c = state.career;
+    if (c.busy || !c.loaded || !c.entry || c.entry.editable !== true) return;
+    c.draft = careerDraftFromEntry_(c.entry);
+    c.queries = ['', '', ''];
+    document.getElementById('careerEditStudentLabel').textContent = state.selectedStudent.displayName + ' さん';
+    showMessage('careerEditMessage', '', c.entry.status === 'granted' ? '先生の許可による修正です。第1志望から順に選んでください。' : '');
+    renderCareerSlots_();
+    goToStep('career-edit');
+  }
+
+  function renderCareerSlots_() {
+    var c = state.career;
+    var box = document.getElementById('careerSlots');
+    box.innerHTML = '';
+    if (!c.draft) return;
+    c.draft.forEach(function (slot, i) {
+      var card = document.createElement('div');
+      card.className = 'private-exam-card career-slot';
+      var title = document.createElement('div');
+      title.className = 'private-exam-title';
+      title.textContent = '第' + (i + 1) + '志望';
+      card.appendChild(title);
+      var cur = document.createElement('div');
+      cur.className = 'career-current';
+      cur.textContent = '選択中：' + (slot.programId ? careerSlotText_(slot) : (slot.schoolId ? (careerSchoolById_(slot.schoolId) || {}).schoolName + '（学科・コースを選んでください）' : '（未選択）'));
+      card.appendChild(cur);
+      // department / course of the chosen school (only when there is a choice to make)
+      var school = slot.schoolId ? careerSchoolById_(slot.schoolId) : null;
+      if (school && school.programs.length > 1) {
+        var pl = document.createElement('div');
+        pl.className = 'tap-list career-programs';
+        school.programs.forEach(function (prog) {
+          var b = document.createElement('div');
+          b.className = 'tap-item' + (prog.programId === slot.programId ? ' selected' : '');
+          b.textContent = (prog.programId === slot.programId ? '✓ ' : '') + (prog.label || '（学科名なし）') + (prog.active === false ? '（募集終了・登録済み）' : '');
+          b.onclick = function () { careerPickProgram_(i, school, prog); };
+          pl.appendChild(b);
+        });
+        card.appendChild(pl);
+      }
+      var lbl = document.createElement('label');
+      lbl.className = 'private-exam-field-label';
+      lbl.textContent = slot.schoolId ? '別の学校にする（学校名の一部）' : '学校名の一部を入力';
+      card.appendChild(lbl);
+      var input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'career-search';
+      input.placeholder = '学校名';
+      input.value = c.queries[i] || '';
+      input.oninput = function () { c.queries[i] = input.value; renderCareerCandidates_(i, cand); };
+      card.appendChild(input);
+      var cand = document.createElement('div');
+      cand.className = 'tap-list career-candidates';
+      card.appendChild(cand);
+      renderCareerCandidates_(i, cand);
+      if (slot.schoolId || slot.programId) {
+        var clear = document.createElement('button');
+        clear.className = 'big-button secondary';
+        clear.textContent = 'この欄を空ける';
+        clear.onclick = function () { c.draft[i] = { schoolId: '', programId: '', displayName: '', active: true }; c.queries[i] = ''; renderCareerSlots_(); };
+        card.appendChild(clear);
+      }
+      box.appendChild(card);
+    });
+    var hint = document.createElement('div');
+    hint.className = 'hint';
+    hint.textContent = CAREER_MISSING_MESSAGE_;
+    box.appendChild(hint);
+  }
+
+  function renderCareerCandidates_(i, el) {
+    var c = state.career;
+    el.innerHTML = '';
+    var q = careerNormalize_(c.queries[i]);
+    if (!q) return;
+    var hits = (c.entry.schools || []).filter(function (s) { return careerNormalize_(s.schoolName).indexOf(q) !== -1; });
+    hits.slice(0, CAREER_MAX_CANDIDATES_).forEach(function (s) {
+      var b = document.createElement('div');
+      b.className = 'tap-item';
+      b.textContent = s.schoolName + (s.active === false ? '（募集終了）' : '');
+      b.onclick = function () { careerPickSchool_(i, s); };
+      el.appendChild(b);
+    });
+    if (!hits.length) {
+      var none = document.createElement('div');
+      none.className = 'hint';
+      none.textContent = '候補がありません。' + CAREER_MISSING_MESSAGE_;
+      el.appendChild(none);
+    } else if (hits.length > CAREER_MAX_CANDIDATES_) {
+      var more = document.createElement('div');
+      more.className = 'hint';
+      more.textContent = '候補が多いため一部だけ表示しています。学校名をもう少し入力してください。';
+      el.appendChild(more);
+    }
+  }
+
+  // Changing the school always clears the department / course (picked again; automatic only when there is just one).
+  function careerPickSchool_(i, school) {
+    var c = state.career;
+    var only = school.programs.length === 1 ? school.programs[0] : null;
+    c.draft[i] = only
+      ? { schoolId: school.schoolId, programId: only.programId, displayName: [school.schoolName, only.label].filter(Boolean).join(' '), active: only.active !== false }
+      : { schoolId: school.schoolId, programId: '', displayName: '', active: true };
+    c.queries[i] = '';
+    showMessage('careerEditMessage', '', '');
+    renderCareerSlots_();
+  }
+  function careerPickProgram_(i, school, prog) {
+    state.career.draft[i] = { schoolId: school.schoolId, programId: prog.programId, displayName: [school.schoolName, prog.label].filter(Boolean).join(' '), active: prog.active !== false };
+    showMessage('careerEditMessage', '', '');
+    renderCareerSlots_();
+  }
+
+  function careerCancelEdit() {
+    var c = state.career;
+    if (c.busy) return;
+    c.draft = null;
+    renderCareerList_();
+    goToStep('career-targets');
+  }
+
+  // first missing priority of a list that must be 第1から連続 (null when complete; 0 when nothing is chosen)
+  function careerFirstGap_(draft) {
+    var last = 0;
+    draft.forEach(function (s, i) { if (s.programId) last = i + 1; });
+    if (!last) return 0;
+    for (var p = 1; p <= last; p++) if (!draft[p - 1].programId) return p;
+    return null;
+  }
+
+  function careerToConfirm() {
+    var c = state.career;
+    if (c.busy || !c.draft) return;
+    for (var i = 0; i < c.draft.length; i++) {
+      if (c.draft[i].schoolId && !c.draft[i].programId) { showMessage('careerEditMessage', '', '第' + (i + 1) + '志望の学科・コースを選んでください。'); return; }
+    }
+    var seen = {};
+    for (var j = 0; j < c.draft.length; j++) {
+      var pid = c.draft[j].programId;
+      if (pid && seen[pid]) { showMessage('careerEditMessage', '', '同じ学校・学科が第' + seen[pid] + '志望と第' + (j + 1) + '志望に選ばれています。'); return; }
+      if (pid) seen[pid] = j + 1;
+    }
+    var granted = c.entry.status === 'granted';
+    if (granted) {
+      var gap = careerFirstGap_(c.draft);
+      if (gap !== null) { showMessage('careerEditMessage', '', gap === 0 ? '第1志望を選んでください。' : '第' + gap + '志望が空いています。修正を確定するときは第1志望から順に選んでください。'); return; }
+    }
+    document.getElementById('careerConfirmStudent').textContent = state.selectedStudent.displayName + ' さん';
+    var rows = document.getElementById('careerConfirmRows');
+    rows.innerHTML = '';
+    c.draft.forEach(function (slot, k) {
+      var row = document.createElement('div');
+      row.className = 'summary-row career-row';
+      var a = document.createElement('span');
+      a.textContent = '第' + (k + 1) + '志望';
+      var b = document.createElement('span');
+      b.textContent = slot.programId ? careerSlotText_(slot) : '（空欄）';
+      row.appendChild(a);
+      row.appendChild(b);
+      rows.appendChild(row);
+    });
+    document.getElementById('careerConfirmHint').textContent = granted
+      ? '先生の許可による修正です。「変更を確定する」を押すと保存され、その後は再び変更できません。'
+      : 'この内容で保存します（下書き）。「入力を完了する」を押すまで、あとから変更できます。';
+    document.getElementById('careerSaveBtn').textContent = granted ? '変更を確定する（保存後は再び変更できません）' : '保存する';
+    showMessage('careerConfirmMessage', '', '');
+    goToStep('career-confirm');
+  }
+  function careerBackToEdit() {
+    if (state.career.busy) return;
+    renderCareerSlots_();
+    goToStep('career-edit');
+  }
+
+  // Exactly one request, no automatic resend. Unknown result / CONFLICT / lock: show the server's current list.
+  function careerSave() {
+    var c = state.career;
+    if (c.busy || !c.draft || !c.entry) return;
+    var studentId = c.studentId;
+    var seq = c.seq;
+    var payload = {
+      studentId: studentId,
+      slots: c.draft.map(function (s, i) { return { priority: i + 1, programId: s.programId || '' }; }),
+      expectedVersion: c.entry.version
+    };
+    if (c.entry.status === 'granted' && c.entry.editGrantedAt) payload.editGrantedAt = c.entry.editGrantedAt;
+    careerSetBusy_(true);
+    showMessage('careerConfirmMessage', 'info', '保存中…');
+    ScoreApi.post('saveStudentTargetSchools', payload).then(function (result) {
+      if (!careerCurrent_(seq, studentId)) return;
+      careerSetBusy_(false);
+      if (result && result.ok && result.entry && result.entry.studentId === studentId) {
+        c.entry = result.entry;
+        c.loaded = true;
+        c.draft = null;
+        renderCareerList_();
+        goToStep('career-targets');
+        var text = result.entry.reedited ? '変更を確定しました。これ以降の変更は先生に伝えてください。'
+          : (result.entry.saved ? '保存しました（下書き）。' + (result.entry.canComplete ? '内容がよければ「入力を完了する」を押してください。' : '')
+            : '変更はありませんでした。');
+        showMessage('careerMessage', 'success', text);
+        return;
+      }
+      if (isHomeMode_() && window.HomeAuth && window.HomeAuth.isDenied(result)) return;
+      var code = result && result.errorCode;
+      if (code === 'TARGET_SCHOOLS_GAP' || code === 'TARGET_SCHOOLS_EMPTY' || code === 'DUPLICATE_PROGRAM') {
+        showMessage('careerConfirmMessage', '', result.error);
+        return;
+      }
+      goToStep('career-targets');
+      var notice = !result || isAmbiguousNetworkFailure_(result) ? CAREER_AMBIGUOUS_MESSAGE_
+        : (code === 'CONFLICT' ? '別の画面（先生など）で志望校が変更されていました。最新の内容を表示しています。もう一度選んでください。' : result.error);
+      loadCareer_('', notice);
+    });
+  }
+
+  function careerComplete() {
+    var c = state.career;
+    if (c.busy || !c.loaded || !c.entry || c.entry.status !== 'editing') return;
+    var gap = careerFirstGap_(careerDraftFromEntry_(c.entry));
+    if (gap !== null) {
+      showMessage('careerMessage', '', gap === 0 ? '志望校が1校も選ばれていません。第1志望を選んでください。' : '第' + gap + '志望が空いています。第1志望から順に選んでから「入力を完了する」を押してください（今の下書きはそのまま残っています）。');
+      return;
+    }
+    if (!window.confirm('入力を完了すると、志望校は自分では変更できなくなります（変更は先生に頼みます）。完了しますか？')) return;
+    var studentId = c.studentId;
+    var seq = c.seq;
+    careerSetBusy_(true);
+    showMessage('careerMessage', 'info', '送信中…');
+    ScoreApi.post('completeStudentTargetSchools', { studentId: studentId, expectedVersion: c.entry.version }).then(function (result) {
+      if (!careerCurrent_(seq, studentId)) return;
+      careerSetBusy_(false);
+      if (result && result.ok && result.entry && result.entry.studentId === studentId) {
+        c.entry = result.entry;
+        renderCareerList_();
+        showMessage('careerMessage', 'success', '入力を完了しました。変更したいときは先生に伝えてください。');
+        return;
+      }
+      if (isHomeMode_() && window.HomeAuth && window.HomeAuth.isDenied(result)) return;
+      if (result && (result.errorCode === 'TARGET_SCHOOLS_GAP' || result.errorCode === 'TARGET_SCHOOLS_EMPTY')) {
+        showMessage('careerMessage', '', result.error);
+        return;
+      }
+      loadCareer_('', !result || isAmbiguousNetworkFailure_(result) ? CAREER_AMBIGUOUS_MESSAGE_
+        : (result.errorCode === 'CONFLICT' ? '別の画面で志望校が変更されていました。最新の内容を表示しています。' : result.error));
+    });
+  }
+
+  // 「内申・必要当日点を見る」: the existing student view (opened only when pressed; it returns to this list).
+  function careerShowView() {
+    if (state.career.busy) return;
+    state.career.viewFrom = 'career';
+    showTargetSchools();
+  }
+
+  function backToTestsFromCareer() {
+    var s = state.selectedStudent;
+    resetCareer_();
+    applyCareerMenuButtons_(s);
+    renderTestList();
+    goToStep('tests');
+  }
+
 
   // ===== 戻る操作 =====
 
@@ -2332,7 +2762,8 @@
         showHomeStep_('error', ((result && result.error) || '確認できませんでした。') + ' もう一度リンクを開いてください。');
         return;
       }
-      homeStudent_ = { studentId: String(result.student.studentId), displayName: String(result.student.displayName || ''), grade: String(result.student.grade || '') };
+      homeStudent_ = { studentId: String(result.student.studentId), displayName: String(result.student.displayName || ''), grade: String(result.student.grade || ''),
+        features: { targetSchoolsEntry: !!(result.features && result.features.targetSchoolsEntry === true) } }; // CAREER-TARGET-SCHOOLS-1
       window.HomeAuth.setAccess(result.access); // STUDENT-LINK-ENTRY: 'entry' only when the server says so
       showMessage('homeMessage', '', '');
       returnToHomeStudent_();
@@ -2550,6 +2981,17 @@
     showHistoryTab: showHistoryTab, // SCORE-HISTORY-VIEW-1
     showTargetSchools: showTargetSchools, // EXAM-GUIDANCE-STUDENT-VIEW
     backToTestsFromTargetSchools: backToTestsFromTargetSchools,
+    // CAREER-TARGET-SCHOOLS-1: 都立志望校の入力
+    showCareerTargets: showCareerTargets,
+    careerReload: careerReload,
+    careerStartEdit: careerStartEdit,
+    careerCancelEdit: careerCancelEdit,
+    careerToConfirm: careerToConfirm,
+    careerBackToEdit: careerBackToEdit,
+    careerSave: careerSave,
+    careerComplete: careerComplete,
+    careerShowView: careerShowView,
+    backToTestsFromCareer: backToTestsFromCareer,
     backToStudentMenu: backToStudentMenu, // SCORE-HISTORY-VIEW-1: 保存後に同じ生徒のメニューへ
     backToScoreHistory: backToScoreHistory,
     // STEP B: 学年順位の後追い入力
