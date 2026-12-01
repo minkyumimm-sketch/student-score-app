@@ -211,11 +211,11 @@
 
   // 入塾前の点数1件（getScoreHistoryの1件、表示のみ）。0点は「0点」、未入力は「—」。5教科合計はサーバーが5教科そろったときだけ
   // 返す five_subject_total をそのまま使う（ここで足し算しない）。順位は登録されているときだけ列を出す。
-  // registered_grade は点数を登録したときの学年（記録にある値。無ければ出さない）。日付は持たないので出さない。
+  // 日付は持たないので出さない。登録時の学年（registered_grade）も出さない（後から登録した記録だと、受験したときの学年と
+  // 誤解されるため。2026-12-01 塾長判断）。
   function buildEnrollmentCard(doc, entry) {
     var card = el(doc, 'div', 'view-card');
     card.appendChild(el(doc, 'div', 'view-card-title', entry.test_name || '入塾前の点数'));
-    if (entry.registered_grade) card.appendChild(el(doc, 'div', 'hint', '登録時の学年：' + entry.registered_grade));
     var hasRank = TEST_SUBJECTS.some(function (s) { return isNumber(entry[TEST_RANK_KEYS[s.key]]); }) || isNumber(entry.total_rank);
     var table = el(doc, 'div', 'view-table');
     table.appendChild(tableRow(doc, hasRank ? [{ text: '教科' }, { text: '点数' }, { text: '学年順位' }] : [{ text: '教科' }, { text: '点数' }], 'view-head'));

@@ -697,10 +697,10 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
         el(sb, 'historyList').children[0].textContent === '合成2学期中間（5教科合計：266点）', 'T13-3 同じ記録は1回だけ（入塾前は一覧に重ねて出さない）。通常のテストは従来どおりの一覧');
       const r0 = rows(c[0]);
       check_(r0.join('/') === '教科|点数|学年順位/英語|52点|—/数学|0点|—/理科|38点|—/社会|41点|—/国語|47点|—/5教科合計|178点|120位' &&
-        /登録時の学年：中1/.test(flatten(c[0])), 'T13-4 教科別の点数（0点は「0点」）・5教科合計・登録されている順位・登録時の学年を表示');
+        !/登録時の学年|中1/.test(flatten(c[0])), 'T13-4 教科別の点数（0点は「0点」）・5教科合計・登録されている順位を表示。登録時の学年は記録にあっても出さない');
       const r1 = rows(c[1]);
       check_(r1.join('/') === '教科|点数/英語|—/数学|30点/理科|—/社会|—/国語|—/5教科合計|—' && /合計は表示していません/.test(flatten(c[1])) &&
-        !/登録時の学年/.test(flatten(c[1])), 'T13-5 未入力は「—」、5教科がそろわなければ合計は出さない。学年・順位が記録に無ければ出さない（補わない）');
+        !/登録時の学年/.test(flatten(c[1])), 'T13-5 未入力は「—」、5教科がそろわなければ合計は出さない。順位が記録に無ければ出さない（補わない）');
       check_(!/\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|月\d+日/.test(flatten(el(sb, 'enrollmentSection'))), 'T13-6 日付は表示しない（記録に無い日付を補わない）');
       el(sb, 'historyList').children[0].click();
       await tick(10);
@@ -708,7 +708,7 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
         'T13-7 （回帰）通常のテストは今までどおり選べて、詳細・順位入力も従来どおり');
       const inputs = [];
       (function walk(n) { if (!n) return; if (/^(INPUT|BUTTON|SELECT)$/.test(n.tagName)) inputs.push(n); (n.children || []).forEach(walk); })(el(sb, 'enrollmentScores'));
-      check_(inputs.length === 0 && writes(sb).length === 0, 'T13-8 入塾前の欄に入力欄・ボタンは無く、書込みは0件');
+      check_(inputs.length === 0 && writes(sb).length === 0, 'T13-8 入塾前の欄に入力欄・ボタン（「詳細を見る」を含む）は無く、書込みは0件（旧詳細で読めた点数・合計・順位は欄にある。コメント・成長比較・学年平均の比較は入塾前の記録ではサーバーが出さない）');
     }
     // T13-9: 入塾前なし（印を付けるサーバーで0件）
     {
