@@ -2752,6 +2752,7 @@
     incomplete: '一部入力です。使う予定の基準に必要な値がまだそろっていません。',
     complete: '登録完了：使う予定の基準に必要な値がそろっています。'
   };
+  var PROV_GRANT_NOTICE_ = '先生の許可で、登録済みの値も1回だけ修正できます（保存すると元に戻ります）。';
   var PROV_AMBIGUOUS_MESSAGE_ = '保存の結果を確認できませんでした。最新の内容を表示しています。登録内容を確認してください。';
   var provSeq_ = 0;
   function freshProvState_() {
@@ -2819,7 +2820,9 @@
       p.loaded = true;
       p.entry = result.entry;
       renderProvisional_();
-      showMessage('provMessage', noticeType || '', noticeText || '');
+      // keep the teacher's re-edit notice (renderProvisional_ shows it) next to any notice of this load
+      var text = [noticeText, result.entry.editGranted === true ? PROV_GRANT_NOTICE_ : ''].filter(Boolean).join(String.fromCharCode(10));
+      showMessage('provMessage', noticeText ? (noticeType || '') : (text ? 'info' : ''), text);
     });
   }
 
@@ -2921,7 +2924,7 @@
     if (mode) mode.value = rec.inputMode || (rec.hasSubjects || !PROV_TOTALS_.some(function (t) { return typeof (rec.totals[t.key] || {}).entered === 'number'; }) ? 'subjects' : 'totals');
     provApplyMode_();
     provRefreshDerived_();
-    if (open) showMessage('provMessage', 'info', '先生の許可で、登録済みの値も1回だけ修正できます（保存すると元に戻ります）。');
+    if (open) showMessage('provMessage', 'info', PROV_GRANT_NOTICE_);
   }
 
   function renderProvisionalStatus_(e) {
@@ -2982,8 +2985,14 @@
       var vals = t.subjects.map(function (k) { var el = p.fields[k]; return el && el.value !== '' ? Number(el.value) : null; });
       var all = vals.every(function (v) { return v !== null; });
       var savedEntered = typeof info.entered === 'number';
+      // the saved record already determines it from the other two (9科 = 5科 + 副教科4科): shown as calculated, not typed
+      var savedCalculated = !savedEntered && info.source === 'calculated' && typeof info.value === 'number';
       if (all && !savedEntered) {
         sel.value = String(vals.reduce(function (s, v) { return s + v; }, 0));
+        sel.disabled = true;
+        sel.provDerived = true;
+      } else if (savedCalculated) {
+        sel.value = String(info.value);
         sel.disabled = true;
         sel.provDerived = true;
       } else if (sel.provDerived === true) {

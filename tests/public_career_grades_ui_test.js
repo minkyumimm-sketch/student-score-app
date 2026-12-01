@@ -504,6 +504,32 @@ function loadWithSelects(h, opts) {
     check_(el(sbOld, 'showProvisionalBtn').hidden === true && el(sbView, 'showProvisionalBtn').hidden === true && provCalls(sbView, 'getStudentProvisionalGrade').length === 0,
       'P20 仮評定に対応していないGAS・閲覧のみリンクではボタンを出さず、取得も送らない');
   }
+  // ---- P5: isolated QA findings (2026-12-01)
+  {
+    const prov = makeProvServer();
+    prov.db.totals.total5 = 20; prov.db.totals.total9 = 36; prov.db.rev = 1; prov.db.uses = ['tokyo'];
+    const sb = loadWithSelects(handlers(Object.assign({}, prov.handlers)));
+    await tick(6);
+    await pick(sb, 1);
+    sb.context.ScoreAppUi.showProvisional();
+    await tick(10);
+    check_(provSel(sb, 'totalSub4').value === '16' && provSel(sb, 'totalSub4').disabled === true && provSel(sb, 'total5').disabled === true,
+      'P23 保存済みの5科・9科から決まる副教科4科は計算値を固定表示（二重に入力させない。隔離QAで発見）');
+    sb.context.ScoreAppUi.provToConfirm();
+    sb.context.ScoreAppUi.provSave();
+    await tick(10);
+    const pl = provCalls(sb, 'saveStudentProvisionalGrade').slice(-1)[0];
+    check_(!!pl && pl.payload.totals.totalSub4 === null && pl.payload.totals.total5 === 20, 'P24 計算で決まる副教科4科は送らない（サーバーが計算）');
+    const prov2 = makeProvServer();
+    prov2.db.totals.total3 = 12; prov2.db.rev = 1; prov2.db.grantedAt = '2026-12-01T01:02:03.000Z';
+    const sb2 = loadWithSelects(handlers(Object.assign({}, prov2.handlers)));
+    await tick(6);
+    await pick(sb2, 1);
+    sb2.context.ScoreAppUi.showProvisional();
+    await tick(10);
+    check_(/先生の許可で、登録済みの値も1回だけ修正できます/.test(el(sb2, 'provMessage').textContent) && provSel(sb2, 'total3').disabled === false,
+      'P25 先生の再編集許可があるときは開いた時点で案内を表示（読み込み後に消さない。隔離QAで発見）');
+  }
   // ---- P4: 内申点入力（中3の今年度の新規は仮評定へ）
   {
     const prov = makeProvServer();
