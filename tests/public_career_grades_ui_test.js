@@ -640,6 +640,12 @@ function loadWithSelects(h, opts) {
     check_(!/localStorage|sessionStorage|console\.log/.test(blk) && /ScoreApi\.post\('saveStudentProvisionalGrade'/.test(blk) && /ScoreApi\.read\('getStudentProvisionalGrade'/.test(blk),
       'S2 仮評定の値を端末に保存しない・ログに出さない');
   }
+  // ---- 公開時のキャッシュ（2026-12-01）: 第1段の公開版（?v=20261130c）と別の版番号にし、新しいHTMLが古いJSを読まないようにする
+  {
+    const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+    const vs = (html.match(/\.(?:js|css)\?v=([0-9a-z]+)/g) || []).map((m) => m.split('?v=')[1]);
+    check_(vs.length === 6 && vs.every((v) => v === vs[0]) && vs[0] !== '20261130c', 'S3 index.htmlのCSS・JS 6件は同じ版番号で、第1段の公開版（20261130c）とは別');
+  }
   console.log('=== career_grades_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');
   if (fail) process.exitCode = 1;
 })();
