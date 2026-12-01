@@ -82,6 +82,7 @@
     // Phase 2D STEP 3: 後日フィードバック（これまでの結果を見る）用のstate。
     // 通常点数入力state・学年平均入力stateとは完全に分離し、混線させない。
     scoreHistory: [],
+    historyEnrollmentMarked: false, // SCORE-HISTORY-ENROLLMENT: getScoreHistory の enrollmentMarked（入塾前点数に印を付けるサーバーか）
     selectedHistoryEntry: null, // getScoreHistoryの1件（{test_id, test_name, japanese, math, english, science, social, five_subject_total}）
     // SCORE-HISTORY-VIEW-1: これまでの結果の表示区分（'tests' | 'grades' | 'averages'）。
     historyTab: 'tests',
@@ -139,6 +140,8 @@
   // SCORE-HISTORY-VIEW-1: 内申点・学年平均点タブの読み込み番号。生徒切替・タブ切替・画面離脱のたびに増やし、
   // 遅れて返った古い応答（前の生徒・前のタブ）を画面へ反映しない。
   var historyViewSeq_ = 0;
+  // SCORE-HISTORY-ENROLLMENT: getScoreHistory の読み込み番号（生徒の切替・読み直しで増やし、古い応答を描かない）。
+  var historyLoadSeq_ = 0;
 
   // UX-INPUT-2: 検索画面へ入るたびにstudentSearchへfocusするためのhelper。
   // focusするだけで、検索APIの発火・debounce・候補一覧には一切触れない。
@@ -224,6 +227,8 @@
     state.selectedHistoryEntry = null;
     var historyListEl = document.getElementById('historyList');
     if (historyListEl) historyListEl.innerHTML = '';
+    historyLoadSeq_ += 1; // SCORE-HISTORY-ENROLLMENT: an answer requested for the previous selection is never drawn
+    clearEnrollmentSection_(); // SCORE-HISTORY-ENROLLMENT: the previous student's 入塾前の点数 never carries over
     var historyMessageEl = document.getElementById('historyMessage');
     if (historyMessageEl) showMessage('historyMessage', '', '');
     clearHistoryDetailDisplay_();
@@ -845,12 +850,16 @@
     document.getElementById('historyStudentLabel').textContent = state.selectedStudent.displayName + ' さん';
     showMessage('historyMessage', 'info', '読み込み中…');
     document.getElementById('historyList').innerHTML = '';
+    clearEnrollmentSection_();
     var studentId = state.selectedStudent.studentId;
+    // SCORE-HISTORY-ENROLLMENT: only the latest request may draw (a slower earlier answer, even for the same student, is dropped).
+    var seq = ++historyLoadSeq_;
     // SCORE-HISTORY-VIEW-1: 取得中・取得失敗は、いま表示しているメニュー画面にも出す（以前は非表示の履歴画面にだけ出ていた）。
     if (document.getElementById('testsMessage')) showMessage('testsMessage', 'info', '結果を読み込み中…');
     ScoreApi.read('getScoreHistory', { studentId: studentId }).then(function (result) {
       // 取得結果が返ってくる前に生徒が切り替わっていたら、古い結果を反映しない。
       if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
+      if (seq !== historyLoadSeq_) return;
       if (!result.ok) {
         showMessage('historyMessage', '', result.error);
         if (document.getElementById('testsMessage')) {
@@ -863,19 +872,51 @@
       // APIが返した順序をそのまま使う（Public側で独自ソートしない、入塾前点数も
       // 特別扱いせず通常の履歴項目としてそのまま並べる）。
       state.scoreHistory = result.history;
+      state.historyEnrollmentMarked = result.enrollmentMarked === true;
       renderScoreHistoryList_();
       goToStep('score-history');
     });
   }
 
+  // SCORE-HISTORY-ENROLLMENT (2026-12-01): 入塾前の点数の欄を空にして隠す（生徒の切替・読み直しのたび）。
+  function clearEnrollmentSection_() {
+    state.historyEnrollmentMarked = false;
+    var box = document.getElementById('enrollmentScores');
+    if (box) box.innerHTML = '';
+    var section = document.getElementById('enrollmentSection');
+    if (section) section.hidden = true;
+  }
+
+  var ENROLLMENT_NONE_TEXT_ = '入塾前の点数はまだ登録されていません。';
+
+  // 入塾前点数（サーバーの is_enrollment）は「入塾前の点数」の欄にだけ、ほかのテストは従来の一覧にだけ出す（同じ記録を2回出さない）。
+  // 印を付けない古いサーバーの応答（enrollmentMarked なし）では欄を出さず、従来どおり全件を1つの一覧に並べる。
   function renderScoreHistoryList_() {
     var container = document.getElementById('historyList');
     container.innerHTML = '';
-    if (!state.scoreHistory.length) {
-      container.textContent = 'まだ登録された結果はありません。';
+    var HV = window.ScoreHistoryView;
+    var split = HV ? HV.splitEnrollmentHistory(state.scoreHistory, state.historyEnrollmentMarked) : { enrollment: null, others: state.scoreHistory };
+    var section = document.getElementById('enrollmentSection');
+    var box = document.getElementById('enrollmentScores');
+    if (section && box && split.enrollment) {
+      box.innerHTML = '';
+      if (!split.enrollment.length) {
+        var none = document.createElement('div');
+        none.className = 'hint';
+        none.textContent = ENROLLMENT_NONE_TEXT_;
+        box.appendChild(none);
+      }
+      split.enrollment.forEach(function (entry) { box.appendChild(HV.buildEnrollmentCard(document, entry)); });
+      section.hidden = false;
+    } else {
+      split = { enrollment: null, others: state.scoreHistory };
+      if (section) section.hidden = true;
+    }
+    if (!split.others.length) {
+      container.textContent = split.enrollment && split.enrollment.length ? 'ほかのテストの結果はまだありません。' : 'まだ登録された結果はありません。';
       return;
     }
-    state.scoreHistory.forEach(function (entry) {
+    split.others.forEach(function (entry) {
       var item = document.createElement('div');
       item.className = 'tap-item';
       // five_subject_totalがnullの場合（5教科揃っていない）は合計を表示しない。

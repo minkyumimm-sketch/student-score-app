@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>成績・進路管理</title>
-<link rel="stylesheet" href="style.css?v=20261201a" />
+<link rel="stylesheet" href="style.css?v=20261201b" />
 </head>
 <body>
 <h1>成績・進路管理</h1>
@@ -88,8 +88,14 @@
     <button id="historyTabAverages" class="tab-button" onclick="ScoreAppUi.showHistoryTab('averages')">学年平均点</button>
   </div>
   <div id="historyPanelTests">
-    <div class="hint">見たいテストを選んでください。</div>
     <div id="historyMessage" class="message"></div>
+    <!-- SCORE-HISTORY-ENROLLMENT: 入塾前の点数（表示のみ。サーバーが入塾前点数と示した記録だけ。古いサーバーの応答では出さない）。 -->
+    <div id="enrollmentSection" hidden>
+      <div class="relative-growth-heading">入塾前の点数</div>
+      <div id="enrollmentScores"></div>
+      <div class="relative-growth-heading" id="historyListHeading">テストごとの結果</div>
+    </div>
+    <div class="hint">見たいテストを選んでください。</div>
     <div id="historyList" class="tap-list"></div>
   </div>
   <div id="historyPanelGrades" hidden>
@@ -423,10 +429,10 @@
 </div>
 
 <script>window.SCORE_APP_PAGE = 'link';</script>
-<script src="config.js?v=20261201a"></script>
-<script src="device-auth.js?v=20261201a"></script>
-<script src="api.js?v=20261201a"></script>
-<script src="history-view.js?v=20261201a"></script>
-<script src="app.js?v=20261201a"></script>
+<script src="config.js?v=20261201b"></script>
+<script src="device-auth.js?v=20261201b"></script>
+<script src="api.js?v=20261201b"></script>
+<script src="history-view.js?v=20261201b"></script>
+<script src="app.js?v=20261201b"></script>
 </body>
 </html>

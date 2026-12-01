@@ -669,6 +669,136 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
       'T12-8 （回帰）通常URLの結果詳細には順位の入力・保存をこれまでどおり出す');
   }
 
+  // ---- T13: SCORE-HISTORY-ENROLLMENT (2026-12-01): 「テスト結果」タブの「入塾前の点数」（表示のみ）。区分はサーバーの is_enrollment と
+  //      応答の enrollmentMarked だけが根拠（名前・順番からは推測しない）。
+  {
+    const ENR_A = { test_id: 'TE1', test_name: '2025年度 入塾前点数', english: 52, math: 0, science: 38, social: 41, japanese: 47, five_subject_total: 178,
+      english_rank: null, math_rank: null, science_rank: null, social_rank: null, japanese_rank: null, total_rank: 120, is_enrollment: true, registered_grade: '中1' };
+    const ENR_OLD = { test_id: 'TE0', test_name: '2024年度 入塾前点数', english: null, math: 30, science: null, social: null, japanese: null, five_subject_total: null,
+      english_rank: null, math_rank: null, science_rank: null, social_rank: null, japanese_rank: null, total_rank: null, is_enrollment: true };
+    const MIXED = HISTORY.concat([ENR_A, ENR_OLD]);
+    const cards = (sb) => el(sb, 'enrollmentScores').children.filter((c) => /\bview-card\b/.test(c.className || ''));
+    const open = async (sb) => { sb.context.ScoreAppUi.showScoreHistory(); await tick(10); };
+
+    // T13-1..6: 教室端末・入塾前と通常の混在・複数件
+    {
+      const sb = loadSandbox(handlers({ getScoreHistory: () => ({ ok: true, history: MIXED, enrollmentMarked: true }) }), { stored: KEY_A });
+      await tick(6); await pick(sb, 0); await open(sb);
+      const c = cards(sb);
+      // the fake DOM keeps no static text, so the heading is checked in index.html: inside the tests panel, in the section
+      const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+      const panel = html.slice(html.indexOf('<div id="historyPanelTests">'), html.indexOf('<div id="historyPanelGrades"'));
+      const section = panel.slice(panel.indexOf('<div id="enrollmentSection" hidden>'));
+      check_(activeStep(sb) === 'score-history' && el(sb, 'historyTabTests').classList.contains('active') && el(sb, 'enrollmentSection').hidden === false &&
+        /<div id="enrollmentSection" hidden>\s*<div class="relative-growth-heading">入塾前の点数<\/div>\s*<div id="enrollmentScores"><\/div>/.test(section) &&
+        panel.indexOf('enrollmentSection') < panel.indexOf('id="historyList"'), 'T13-1 「テスト結果」タブの一覧の上に見出し「入塾前の点数」を出す');
+      check_(c.length === 2 && /2025年度 入塾前点数/.test(flatten(c[0])) && /2024年度 入塾前点数/.test(flatten(c[1])), 'T13-2 入塾前の記録が複数あればすべて、サーバーの順で出す');
+      check_(el(sb, 'historyList').children.length === 2 && !/入塾前/.test(flatten(el(sb, 'historyList'))) &&
+        el(sb, 'historyList').children[0].textContent === '合成2学期中間（5教科合計：266点）', 'T13-3 同じ記録は1回だけ（入塾前は一覧に重ねて出さない）。通常のテストは従来どおりの一覧');
+      const r0 = rows(c[0]);
+      check_(r0.join('/') === '教科|点数|学年順位/英語|52点|—/数学|0点|—/理科|38点|—/社会|41点|—/国語|47点|—/5教科合計|178点|120位' &&
+        /登録時の学年：中1/.test(flatten(c[0])), 'T13-4 教科別の点数（0点は「0点」）・5教科合計・登録されている順位・登録時の学年を表示');
+      const r1 = rows(c[1]);
+      check_(r1.join('/') === '教科|点数/英語|—/数学|30点/理科|—/社会|—/国語|—/5教科合計|—' && /合計は表示していません/.test(flatten(c[1])) &&
+        !/登録時の学年/.test(flatten(c[1])), 'T13-5 未入力は「—」、5教科がそろわなければ合計は出さない。学年・順位が記録に無ければ出さない（補わない）');
+      check_(!/\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|月\d+日/.test(flatten(el(sb, 'enrollmentSection'))), 'T13-6 日付は表示しない（記録に無い日付を補わない）');
+      el(sb, 'historyList').children[0].click();
+      await tick(10);
+      check_(activeStep(sb) === 'score-history-detail' && el(sb, 'hd_test').textContent === '合成2学期中間' && el(sb, 'saveHistoryRankBtn').hidden === false,
+        'T13-7 （回帰）通常のテストは今までどおり選べて、詳細・順位入力も従来どおり');
+      const inputs = [];
+      (function walk(n) { if (!n) return; if (/^(INPUT|BUTTON|SELECT)$/.test(n.tagName)) inputs.push(n); (n.children || []).forEach(walk); })(el(sb, 'enrollmentScores'));
+      check_(inputs.length === 0 && writes(sb).length === 0, 'T13-8 入塾前の欄に入力欄・ボタンは無く、書込みは0件');
+    }
+    // T13-9: 入塾前なし（印を付けるサーバーで0件）
+    {
+      const sb = loadSandbox(handlers({ getScoreHistory: () => ({ ok: true, history: HISTORY, enrollmentMarked: true }) }), { stored: KEY_A });
+      await tick(6); await pick(sb, 0); await open(sb);
+      check_(el(sb, 'enrollmentSection').hidden === false && cards(sb).length === 0 && /入塾前の点数はまだ登録されていません/.test(flatten(el(sb, 'enrollmentScores'))) &&
+        el(sb, 'historyList').children.length === 2, 'T13-9 入塾前が未登録なら「入塾前の点数はまだ登録されていません」、通常の一覧はそのまま');
+    }
+    // T13-10: 入塾前だけ
+    {
+      const sb = loadSandbox(handlers({ getScoreHistory: () => ({ ok: true, history: [ENR_A], enrollmentMarked: true }) }), { stored: KEY_A });
+      await tick(6); await pick(sb, 0); await open(sb);
+      check_(cards(sb).length === 1 && el(sb, 'historyList').textContent === 'ほかのテストの結果はまだありません。', 'T13-10 入塾前だけの生徒は入塾前を表示し、一覧は「ほかのテストの結果はまだありません」');
+    }
+    // T13-11: 古いサーバー（enrollmentMarked なし）では従来の1つの一覧のまま（「未登録」と誤って出さない）
+    {
+      const OLD = MIXED.map((h) => { const o = Object.assign({}, h); delete o.is_enrollment; delete o.registered_grade; return o; });
+      const sb = loadSandbox(handlers({ getScoreHistory: () => ({ ok: true, history: OLD }) }), { stored: KEY_A });
+      await tick(6); await pick(sb, 0); await open(sb);
+      check_(el(sb, 'enrollmentSection').hidden === true && cards(sb).length === 0 && el(sb, 'historyList').children.length === 4 &&
+        !/まだ登録されていません/.test(flatten(el(sb, 'step-score-history'))), 'T13-11 印の無い古いサーバーの応答では欄を出さず、全件を従来どおり一覧に並べる');
+      const HV = sb.context.ScoreHistoryView;
+      const s = HV.splitEnrollmentHistory(MIXED, false);
+      const s2 = HV.splitEnrollmentHistory(MIXED, true);
+      check_(s.enrollment === null && s.others.length === 4 && s2.enrollment.length === 2 && s2.others.length === 2 &&
+        HV.splitEnrollmentHistory([{ test_id: 'X', test_name: '入塾前テスト' }], true).enrollment.length === 0, 'T13-12 helper: 区分は is_enrollment だけ（名前に「入塾前」があっても通常扱い）');
+    }
+    // T13-13: 取得失敗（自動再試行の分も失敗）→ 再読み込みの案内。前に出ていた入塾前は残さない
+    {
+      let k = 0;
+      const sb = loadSandbox(handlers({ getScoreHistory: () => { k++; return k === 1 ? { ok: true, history: MIXED, enrollmentMarked: true } : { __networkError: true }; } }), { stored: KEY_A });
+      await tick(6); await pick(sb, 0); await open(sb);
+      sb.context.ScoreAppUi.backToTestsFromHistory();
+      await tick(4);
+      await open(sb);
+      check_(activeStep(sb) === 'tests' && /もう一度「これまでの結果を見る」/.test(el(sb, 'testsMessage').textContent) && cards(sb).length === 0 &&
+        el(sb, 'enrollmentSection').hidden === true, 'T13-13 取得に失敗したら再読み込みを案内し、前回の入塾前の表示は残さない');
+    }
+    // T13-14..16: 共用端末の生徒切替・遅れて届いた応答
+    {
+      const dA = deferred();
+      let first = true;
+      const sb = loadSandbox(handlers({ getScoreHistory: (p) => {
+        if (p.studentId === 'S9001' && first) { first = false; return dA.promise; }
+        return p.studentId === 'S9001' ? { ok: true, history: MIXED, enrollmentMarked: true } : { ok: true, history: HISTORY, enrollmentMarked: true };
+      } }), { stored: KEY_A });
+      await tick(6); await pick(sb, 0);
+      sb.context.ScoreAppUi.showScoreHistory(); // 生徒Aの要求（遅れて届く）
+      await tick(4);
+      sb.context.ScoreAppUi.backToSearch();
+      await pick(sb, 1);
+      await open(sb);
+      dA.resolve({ ok: true, history: MIXED, enrollmentMarked: true });
+      await tick(12);
+      check_(el(sb, 'historyStudentLabel').textContent === '合成生徒B さん' && cards(sb).length === 0 && /まだ登録されていません/.test(flatten(el(sb, 'enrollmentScores'))) &&
+        el(sb, 'historyList').children.length === 2, 'T13-14 生徒切替の後に届いた前の生徒の入塾前の点数は表示しない');
+      sb.context.ScoreAppUi.backToTestsFromHistory();
+      sb.context.ScoreAppUi.backToSearch();
+      check_(cards(sb).length === 0 && el(sb, 'enrollmentScores').children.length === 0 && el(sb, 'enrollmentSection').hidden === true,
+        'T13-15 生徒を選び直す画面へ戻った時点で、前の生徒の入塾前の点数は消えている');
+      await pick(sb, 0); await open(sb);
+      check_(el(sb, 'historyStudentLabel').textContent === '合成生徒A さん' && cards(sb).length === 2, 'T13-16 （対照）生徒Aを選び直せば生徒Aの入塾前の点数が出る');
+    }
+    {
+      const d1 = deferred();
+      let k = 0;
+      const sb = loadSandbox(handlers({ getScoreHistory: () => { k++; return k === 1 ? d1.promise : { ok: true, history: HISTORY, enrollmentMarked: true }; } }), { stored: KEY_A });
+      await tick(6); await pick(sb, 0);
+      sb.context.ScoreAppUi.showScoreHistory();
+      await tick(2);
+      await open(sb); // 二重タップ: 2回目の応答が先に届く
+      d1.resolve({ ok: true, history: MIXED, enrollmentMarked: true });
+      await tick(12);
+      check_(cards(sb).length === 0 && el(sb, 'historyList').children.length === 2, 'T13-17 同じ生徒でも、新しい要求の後に届いた古い応答は表示しない');
+    }
+    // T13-18..19: 生徒リンク（本人分だけ。閲覧のみ・入力可の両方）
+    for (const access of ['view', 'entry']) {
+      const sb = loadSandbox(handlers({
+        verifyHomeAccess: (p) => (p.homeToken === HS ? { ok: true, student: STU_A, expiresAt: '2027-11-27T00:00:00.000Z', access: access } : { ok: false, error: 'x', errorCode: 'HOME_ACCESS_DENIED' }),
+        getScoreHistory: (p) => (p.homeToken === HS ? { ok: true, history: MIXED, enrollmentMarked: true } : { ok: false, error: 'x', errorCode: 'HOME_ACCESS_DENIED' })
+      }), { hash: '#hs=' + HS });
+      await tick(12);
+      await open(sb);
+      const g = calls(sb, 'getScoreHistory');
+      check_(activeStep(sb) === 'score-history' && cards(sb).length === 2 && g.length === 1 && g[0].payload.homeToken === HS && g[0].payload.studentId === 'S9001' &&
+        calls(sb, 'searchScoreEntryStudents').length === 0 && writes(sb).length === 0,
+        'T13-' + (access === 'view' ? '18 閲覧のみ' : '19 入力可') + 'のリンク: 本人分の入塾前の点数を表示（homeTokenで取得、名前検索なし、書込み0）');
+    }
+  }
+
   console.log('=== history_view_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');
   process.exit(fail === 0 ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });

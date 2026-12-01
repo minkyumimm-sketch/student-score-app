@@ -193,6 +193,46 @@
     return card;
   }
 
+  // SCORE-HISTORY-ENROLLMENT (2026-12-01): 「テスト結果」の入塾前の点数。区分はサーバーが付ける is_enrollment だけを根拠にする
+  // （テスト名・日付・順番からは推測しない）。marked は応答の enrollmentMarked（印を付けるサーバーか）。印を付けない旧サーバーの
+  // 応答では enrollment を null にして、画面は従来の1つの一覧のままにする（「未登録」と誤って出さない）。
+  // 並びはサーバーの順のまま。同じ記録はどちらか一方にだけ入る。
+  function splitEnrollmentHistory(history, marked) {
+    var list = Array.isArray(history) ? history : [];
+    if (marked !== true) return { enrollment: null, others: list.slice() };
+    var enrollment = [];
+    var others = [];
+    list.forEach(function (h) { (h && h.is_enrollment === true ? enrollment : others).push(h); });
+    return { enrollment: enrollment, others: others };
+  }
+
+  var TEST_RANK_KEYS = { english: 'english_rank', math: 'math_rank', science: 'science_rank', social: 'social_rank', japanese: 'japanese_rank' };
+  function formatPoint(v) { return isNumber(v) ? String(v) + '点' : EMPTY; }
+
+  // 入塾前の点数1件（getScoreHistoryの1件、表示のみ）。0点は「0点」、未入力は「—」。5教科合計はサーバーが5教科そろったときだけ
+  // 返す five_subject_total をそのまま使う（ここで足し算しない）。順位は登録されているときだけ列を出す。
+  // registered_grade は点数を登録したときの学年（記録にある値。無ければ出さない）。日付は持たないので出さない。
+  function buildEnrollmentCard(doc, entry) {
+    var card = el(doc, 'div', 'view-card');
+    card.appendChild(el(doc, 'div', 'view-card-title', entry.test_name || '入塾前の点数'));
+    if (entry.registered_grade) card.appendChild(el(doc, 'div', 'hint', '登録時の学年：' + entry.registered_grade));
+    var hasRank = TEST_SUBJECTS.some(function (s) { return isNumber(entry[TEST_RANK_KEYS[s.key]]); }) || isNumber(entry.total_rank);
+    var table = el(doc, 'div', 'view-table');
+    table.appendChild(tableRow(doc, hasRank ? [{ text: '教科' }, { text: '点数' }, { text: '学年順位' }] : [{ text: '教科' }, { text: '点数' }], 'view-head'));
+    function rank(v) { return isNumber(v) ? String(v) + '位' : EMPTY; }
+    TEST_SUBJECTS.forEach(function (s) {
+      var cells = [{ text: s.label }, { text: formatPoint(entry[s.key]) }];
+      if (hasRank) cells.push({ text: rank(entry[TEST_RANK_KEYS[s.key]]) });
+      table.appendChild(tableRow(doc, cells));
+    });
+    var totalCells = [{ text: '5教科合計' }, { text: formatPoint(entry.five_subject_total) }];
+    if (hasRank) totalCells.push({ text: rank(entry.total_rank) });
+    table.appendChild(tableRow(doc, totalCells, 'view-total'));
+    card.appendChild(table);
+    if (!isNumber(entry.five_subject_total)) card.appendChild(el(doc, 'div', 'hint', '5教科がそろっていないため、合計は表示していません。'));
+    return card;
+  }
+
   // EXAM-GUIDANCE-STUDENT-VIEW: 中3本人の志望校（getStudentTargetSchoolsViewのview）。値はすべてサーバーの計算結果。
   function summaryRow(doc, label, value) {
     var r = el(doc, 'div', 'summary-row');
@@ -284,6 +324,8 @@
   window.ScoreHistoryView = {
     registeredAverageRows: registeredAverageRows,
     buildTargetSchoolsView: buildTargetSchoolsView,
+    splitEnrollmentHistory: splitEnrollmentHistory,
+    buildEnrollmentCard: buildEnrollmentCard,
     EMPTY: EMPTY,
     TEST_SUBJECTS: TEST_SUBJECTS,
     GRADE_SUBJECTS: GRADE_SUBJECTS,

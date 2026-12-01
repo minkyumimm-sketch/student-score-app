@@ -644,7 +644,8 @@ function loadWithSelects(h, opts) {
   {
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
     const vs = (html.match(/\.(?:js|css)\?v=([0-9a-z]+)/g) || []).map((m) => m.split('?v=')[1]);
-    check_(vs.length === 6 && vs.every((v) => v === vs[0]) && vs[0] !== '20261130c', 'S3 index.htmlのCSS・JS 6件は同じ版番号で、第1段の公開版（20261130c）とは別');
+    check_(vs.length === 6 && vs.every((v) => v === vs[0]) && ['20261130c', '20261201a'].indexOf(vs[0]) === -1,
+      'S3 index.htmlのCSS・JS 6件は同じ版番号で、第1段の公開版（20261130c）・第2/3段の候補0de6b9c（20261201a）とは別');
   }
   console.log('=== career_grades_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');
   if (fail) process.exitCode = 1;
