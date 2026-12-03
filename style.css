@@ -399,9 +399,14 @@ select {
   overflow-wrap: anywhere;
 }
 .prov-sub {
+  flex: 1 1 100%;
+  order: 3;
   font-size: 14px;
   color: #666;
-  overflow-wrap: anywhere;
+  margin-top: -2px;
+}
+.prov-range {
+  white-space: nowrap;
 }
 .prov-badge {
   display: inline-block;

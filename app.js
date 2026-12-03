@@ -2884,9 +2884,10 @@
     sel.disabled = !!disabled;
     return sel;
   }
-  // One field: the name (a <label> tied to the select), an optional short note (breakdown / range) and a badge
-  // (登録済み / 自動計算) on the left; the select on the right (it moves under the name when the width is short).
-  function provRow_(key, title, sub, control, badgeText) {
+  // One field: the name (a <label> tied to the select) and a badge (登録済み / 自動計算) on the left, the select on the right
+  // (it moves under the name when the width is short), and an optional short note (breakdown + range) on its own line under
+  // them, using the whole width (the range is kept on one line).
+  function provRow_(key, title, sub, control, badgeText, range) {
     var wrap = document.createElement('div');
     wrap.className = 'prov-field';
     var row = document.createElement('div');
@@ -2899,20 +2900,26 @@
     label.textContent = title;
     col.appendChild(label);
     var described = [];
+    var badge = document.createElement('span');
+    badge.id = control.id + '_badge';
+    col.appendChild(badge);
+    row.appendChild(col);
+    row.appendChild(control);
     if (sub) {
       var s = document.createElement('div');
       s.className = 'prov-sub';
       s.id = control.id + '_sub';
       s.textContent = sub;
-      col.appendChild(s);
+      if (range) {
+        var rg = document.createElement('span');
+        rg.className = 'prov-range';
+        rg.textContent = range;
+        s.appendChild(rg);
+      }
+      row.appendChild(s);
       described.push(s.id);
     }
-    var badge = document.createElement('span');
-    badge.id = control.id + '_badge';
-    col.appendChild(badge);
     described.push(badge.id);
-    row.appendChild(col);
-    row.appendChild(control);
     if (typeof control.setAttribute === 'function') control.setAttribute('aria-describedby', described.join(' '));
     wrap.appendChild(row);
     var err = document.createElement('div');
@@ -2963,7 +2970,7 @@
       var sel = provMakeSelect_('prov_' + t.key, t.min, t.max, info.entered, locked);
       sel.onchange = provRefreshDerived_;
       p.fields[t.key] = sel;
-      totBox.appendChild(provRow_(t.key, t.name, t.parts + '（' + t.min + '〜' + t.max + '）', sel, locked ? '登録済み' : ''));
+      totBox.appendChild(provRow_(t.key, t.name, t.parts, sel, locked ? '登録済み' : '', '（' + t.min + '〜' + t.max + '）'));
     });
     provSetMode_(rec.inputMode || (rec.hasSubjects || !PROV_TOTALS_.some(function (t) { return typeof (rec.totals[t.key] || {}).entered === 'number'; }) ? 'subjects' : 'totals'));
     provRefreshDerived_();

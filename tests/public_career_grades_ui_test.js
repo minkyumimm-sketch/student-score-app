@@ -666,11 +666,12 @@ function loadWithSelects(h, opts) {
     const lab3 = findIn(row3, (n) => n.tagName === 'LABEL');
     const sub3 = findIn(row3, (n) => n.className === 'prov-sub');
     const labSub = findIn(el(sb0, 'provTotals').children[2], (n) => n.tagName === 'LABEL');
-    check_(lab3 && lab3.textContent === '3科' && lab3.htmlFor === 'prov_total3' && sub3 && sub3.textContent === '英語・数学・国語（3〜15）' &&
-      labSub.textContent === '副教科4科' && /音楽・美術・保健体育・技術家庭（4〜20）/.test(flatten(el(sb0, 'provTotals').children[2])) &&
+    check_(lab3 && lab3.textContent === '3科' && lab3.htmlFor === 'prov_total3' && sub3 && flatten(sub3) === '英語・数学・国語 （3〜15）' && sub3.children[0].className === 'prov-range' &&
+      row3.children[0].children.indexOf(sub3) === 2 &&
+      labSub.textContent === '副教科4科' && /音楽・美術・保健体育・技術家庭 ?（4〜20）/.test(flatten(el(sb0, 'provTotals').children[2])) &&
       findIn(el(sb0, 'provTotals').children[3], (n) => n.tagName === 'LABEL').textContent === '9科' && /（9〜45）/.test(flatten(el(sb0, 'provTotals').children[3])) &&
       String(s3.getAttribute('aria-describedby')).split(' ').indexOf('prov_total3_sub') !== -1 && s3.options[0].textContent === '未入力',
-    'U2 合計の行の見出しは「3科」「5科」「副教科4科」「9科」、内訳と範囲は補足（ラベルは各選択欄に関連付け）');
+    'U2 合計の行の見出しは「3科」「5科」「副教科4科」「9科」、内訳と範囲は行幅いっぱいの補足（範囲は1行に保つ。ラベルは各選択欄に関連付け）');
     const subjRow = findIn(el(sb0, 'provSubjects').children[0], (n) => n.tagName === 'LABEL');
     check_(subjRow.textContent === '英語' && subjRow.htmlFor === 'prov_english' && el(sb0, 'provSubjects').children.every((w) => w.className === 'prov-field' && w.children[0].className === 'prov-row'),
       'U3 教科別の行も専用の行（共有の .subject-row の幅設定は使わない）・ラベルを関連付け');
