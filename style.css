@@ -335,3 +335,171 @@ select {
   text-align: right;
   overflow-wrap: anywhere;
 }
+
+/* PROVISIONAL-UI (2026-12-03): 中3の仮評定の入力・確認・集計だけのスタイル。共有の .subject-row（ラベル80px・選択欄130px）は
+   変えず、この画面の要素は専用のクラスで組む。文字は縮小・省略しない。狭い画面や文字を大きくした端末では、選択欄が
+   見出しの下の行へ回り込む（横スクロールを出さない）。 */
+.prov-mode {
+  border: none;
+  margin: 16px 0 6px;
+  padding: 0;
+  min-width: 0;
+}
+.prov-mode-legend {
+  font-size: 16px;
+  font-weight: bold;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.prov-mode-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.prov-mode-option {
+  flex: 1 1 6em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 2px solid #ccc;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 18px;
+  cursor: pointer;
+}
+.prov-mode-option input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex: 0 0 auto;
+}
+.prov-mode-option.is-selected {
+  border-color: #2a6df4;
+  background: #eaf2ff;
+  font-weight: bold;
+}
+.prov-mode-hint {
+  margin: 8px 0 0;
+}
+.prov-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 14px;
+}
+.prov-label-col {
+  flex: 1 1 8em;
+  min-width: 0;
+}
+.prov-label {
+  display: block;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.prov-sub {
+  font-size: 14px;
+  color: #666;
+  overflow-wrap: anywhere;
+}
+.prov-badge {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 13px;
+  background: #eef0f3;
+  color: #444;
+}
+.prov-badge.prov-badge-auto {
+  background: #e7f4ec;
+  color: #0a6b2a;
+}
+.prov-row select {
+  flex: 0 0 8.5em;
+  width: 8.5em;
+  max-width: 100%;
+  margin-top: 0;
+}
+.prov-status {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+}
+.prov-status-title {
+  font-weight: bold;
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+.prov-ready-list {
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.prov-ready-list li {
+  font-size: 16px;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.prov-ready-list li.prov-need {
+  color: #8a5a00;
+}
+.prov-sum-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #eee;
+}
+.prov-sum-name {
+  font-size: 17px;
+}
+.prov-sum-value {
+  font-size: 18px;
+  font-weight: bold;
+  margin-left: auto;
+}
+.prov-sum-source {
+  flex: 1 1 100%;
+  font-size: 13px;
+  color: #666;
+}
+.prov-kansan {
+  margin-top: 10px;
+}
+.prov-kansan-name {
+  font-size: 17px;
+  font-weight: bold;
+}
+.prov-kansan-desc {
+  font-size: 14px;
+  color: #666;
+}
+.prov-kansan-value {
+  font-size: 22px;
+  font-weight: bold;
+  margin: 2px 0;
+}
+.prov-kansan-missing {
+  font-size: 15px;
+  color: #8a5a00;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.prov-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #eee;
+  font-size: 18px;
+}
+.prov-confirm-row span:last-child {
+  margin-left: auto;
+  text-align: right;
+}

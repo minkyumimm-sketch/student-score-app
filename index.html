@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>成績・進路管理</title>
-<link rel="stylesheet" href="style.css?v=20261201c" />
+<link rel="stylesheet" href="style.css?v=20261203a" />
 </head>
 <body>
 <h1>成績・進路管理</h1>
@@ -332,28 +332,29 @@
   <button class="big-button secondary" id="careerBackToEditBtn" onclick="ScoreAppUi.careerBackToEdit()">修正する</button>
 </div>
 
-<!-- CAREER-GRADES-3 (2026-11-30): 中3の仮評定（今年度・生徒の申告）。方式の選択は表示の切替だけ（保存済みの値は消えない）。
-     値はすべて標準の選択欄（未入力から選ぶ）。合計・換算内申・登録状態はサーバーの計算結果だけを表示する。 -->
+<!-- CAREER-GRADES-3 (2026-11-30): 中3の仮評定（今年度・生徒の申告）。合計・換算内申・登録状態はサーバーの計算結果だけを表示する。
+     PROVISIONAL-UI (2026-12-03): 入力方法は「教科別」「合計」の2択（切り替えても入力値は消えない）。値は標準の選択欄（スマホではスクロール選択）。
+     生徒には用途（都立・私立の基準）を尋ねない。保存した結果と、使える数値（3科合計 登録済み・都立の換算内申 計算可 など）を表示する。 -->
 <div id="step-provisional" class="step">
   <div class="selected-label" id="provStudentLabel"></div>
   <h2 class="step-heading">仮評定（中3・今年度）</h2>
-  <div class="hint">学校から伝えられた仮評定を入力します。分かった値だけ途中で保存できます（まだ発表されていない欄は「未入力」のままにしてください）。保存した値は自分では変更できません（直すときは先生に伝えてください）。</div>
+  <div class="hint">学校から伝えられた仮評定を入力します。保存した値は自分では変更できません（直すときは先生に伝えてください）。</div>
   <div id="provStatus"></div>
   <div id="provMessage" class="message"></div>
   <div id="provForm" hidden>
-    <div class="subject-row"><label for="provMode">入力のしかた</label>
-      <select id="provMode" onchange="ScoreAppUi.provChangeMode()">
-        <option value="subjects">9教科を個別に入力</option>
-        <option value="totals">学校から伝えられた合計を入力</option>
-      </select>
-    </div>
+    <fieldset class="prov-mode" id="provModeGroup">
+      <legend class="prov-mode-legend">入力方法</legend>
+      <div class="prov-mode-options">
+        <label class="prov-mode-option is-selected" id="provModeSubjectsLabel" for="provModeSubjects"><input type="radio" name="provModeChoice" id="provModeSubjects" value="subjects" checked onchange="ScoreAppUi.provChangeMode()"><span>教科別</span></label>
+        <label class="prov-mode-option" id="provModeTotalsLabel" for="provModeTotals"><input type="radio" name="provModeChoice" id="provModeTotals" value="totals" onchange="ScoreAppUi.provChangeMode()"><span>合計</span></label>
+      </div>
+      <div class="hint prov-mode-hint">学校で分かった分だけ入力できます。</div>
+    </fieldset>
     <div id="provSubjectsBlock"><div id="provSubjects"></div></div>
     <div id="provTotalsBlock" hidden>
-      <div class="hint">教科別に入れた教科から決まる合計は、自動で計算して表示します（二重に入力しません）。9科＝5科＋副教科4科なので、2つ分かれば残りは計算されます。</div>
+      <div class="hint">教科別の値や、ほかの2つの合計から決まる合計は「自動計算」と表示します（9科＝5科＋副教科4科）。</div>
       <div id="provTotals"></div>
     </div>
-    <div class="menu-heading">この内申を使う予定（分かる範囲で）</div>
-    <div id="provUses"></div>
     <button class="big-button" id="provToConfirmBtn" onclick="ScoreAppUi.provToConfirm()">確認する</button>
   </div>
   <button class="big-button secondary" id="provReloadBtn" onclick="ScoreAppUi.provReload()">最新の内容を読み込み直す</button>
@@ -429,10 +430,10 @@
 </div>
 
 <script>window.SCORE_APP_PAGE = 'link';</script>
-<script src="config.js?v=20261201c"></script>
-<script src="device-auth.js?v=20261201c"></script>
-<script src="api.js?v=20261201c"></script>
-<script src="history-view.js?v=20261201c"></script>
-<script src="app.js?v=20261201c"></script>
+<script src="config.js?v=20261203a"></script>
+<script src="device-auth.js?v=20261203a"></script>
+<script src="api.js?v=20261203a"></script>
+<script src="history-view.js?v=20261203a"></script>
+<script src="app.js?v=20261203a"></script>
 </body>
 </html>

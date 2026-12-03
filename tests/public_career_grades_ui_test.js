@@ -45,6 +45,8 @@ class FakeElement {
   addEventListener(type, handler) { (this._listeners[type] = this._listeners[type] || []).push(handler); }
   click() { if (typeof this.onclick === 'function') this.onclick(); }
   focus() { this._focused = true; }
+  setAttribute(k, v) { (this._attrs = this._attrs || {})[k] = String(v); }
+  getAttribute(k) { return this._attrs && k in this._attrs ? this._attrs[k] : null; }
 }
 function buildDocumentStub(html) {
   const elementsById = new Map();
@@ -294,8 +296,9 @@ const listText = (sb) => el(sb, 'careerList').children.map((r) => r.children.map
 const P_SUBJ = ['japanese', 'social', 'math', 'science', 'music', 'art', 'pe', 'tech_home', 'english'];
 const P_TOT = [['total3', ['english', 'math', 'japanese']], ['total5', ['english', 'math', 'japanese', 'science', 'social']],
   ['totalSub4', ['music', 'art', 'pe', 'tech_home']], ['total9', ['english', 'math', 'japanese', 'science', 'social', 'music', 'art', 'pe', 'tech_home']]];
-function makeProvServer() {
-  const db = { rev: 0, subjects: {}, totals: {}, uses: [], inputMode: '', grantedAt: null };
+function makeProvServer(opt) {
+  const o = Object.assign({ usesOptional: true }, opt || {}); // usesOptional false = the server before PROVISIONAL-UI (uses required)
+  const db = { rev: 0, subjects: {}, totals: {}, uses: [], inputMode: '', grantedAt: null, tokyoImplied: false };
   P_SUBJ.forEach((k) => { db.subjects[k] = null; });
   P_TOT.forEach((t) => { db.totals[t[0]] = null; });
   const analyze = (subjects, totals) => {
@@ -316,13 +319,13 @@ function makeProvServer() {
     return Object.assign({
       studentId: sid, displayName: '合成生徒B', schoolYear: 2026, grade: '中3', revision: db.rev, registered: db.rev > 0,
       useOptions: [{ code: 'tokyo', label: '都立（換算内申）' }, { code: 'private3', label: '私立（3科）' }, { code: 'private5', label: '私立（5科）' }, { code: 'private9', label: '私立（9科）' }],
-      record: { subjects: Object.assign({}, db.subjects), hasSubjects: P_SUBJ.some((k) => db.subjects[k] !== null), totals: t, inputMode: db.inputMode, uses: db.uses.slice(), tokyoImplied: false,
+      record: { subjects: Object.assign({}, db.subjects), hasSubjects: P_SUBJ.some((k) => db.subjects[k] !== null), totals: t, inputMode: db.inputMode, uses: db.uses.slice(), tokyoImplied: db.tokyoImplied,
         sonNaishin: t.total9.value, kansanNaishin: kansan, kansanMax: 65, referenceScore300: kansan === null ? null : Math.floor(kansan * 300 / 65),
         status: !any ? 'empty' : (!db.uses.length ? 'useUnknown' : (db.uses.indexOf('tokyo') !== -1 && kansan === null ? 'incomplete' : 'complete')),
         usesStatus: db.uses.map((c) => ({ code: c, label: c, ready: c !== 'tokyo' || kansan !== null })),
         basis: [{ code: 'total3', label: '3科', ready: t.total3.value !== null }, { code: 'total5', label: '5科', ready: t.total5.value !== null }, { code: 'total9', label: '9科', ready: t.total9.value !== null }, { code: 'kansan', label: '都立の換算内申', ready: kansan !== null }] },
       editGranted: !!db.grantedAt
-    }, db.grantedAt ? { editGrantedAt: db.grantedAt } : {}, extra || {});
+    }, o.usesOptional ? { usesOptional: true } : {}, db.grantedAt ? { editGrantedAt: db.grantedAt } : {}, extra || {});
   };
   const sidOf = (p) => (p.homeToken ? 'S9002' : p.studentId);
   return {
@@ -332,6 +335,7 @@ function makeProvServer() {
       saveStudentProvisionalGrade: (p) => {
         const sid = sidOf(p);
         if (p.expectedRevision !== db.rev) return { ok: false, error: '別の操作で更新されています。', errorCode: 'CONFLICT' };
+        if (!('uses' in p) && !o.usesOptional) return { ok: false, error: '仮評定の内容を読み取れませんでした。画面を開き直してください。', errorCode: 'PROVISIONAL_GRADE_REQUEST_INVALID' };
         const t = p.totals;
         if (t.total5 !== null && t.totalSub4 !== null && t.total9 !== null && t.total5 + t.totalSub4 !== t.total9) {
           return { ok: false, error: '入力した値どうしが合いません。理由を確認してください（保存していません）。', errorCode: 'PROVISIONAL_GRADE_INCONSISTENT',
@@ -340,7 +344,7 @@ function makeProvServer() {
         const locked = P_SUBJ.some((k) => db.subjects[k] !== null && p.subjects[k] !== db.subjects[k]) || P_TOT.some((x) => db.totals[x[0]] !== null && t[x[0]] !== db.totals[x[0]]);
         if (locked && !(db.grantedAt && p.editGrantedAt === db.grantedAt)) return { ok: false, error: '登録済みの内容は変更できません。修正が必要な場合は先生に伝えてください。', errorCode: 'EDIT_LOCKED' };
         if (locked) db.grantedAt = null;
-        db.subjects = Object.assign({}, p.subjects); db.totals = Object.assign({}, t); db.uses = p.uses.slice(); db.inputMode = p.inputMode; db.rev++;
+        db.subjects = Object.assign({}, p.subjects); db.totals = Object.assign({}, t); db.uses = 'uses' in p ? p.uses.slice() : db.uses; db.inputMode = p.inputMode; db.rev++;
         return { ok: true, entry: entry(sid, { saved: true }) };
       }
     }
@@ -353,7 +357,9 @@ const provErr = (sb, key) => {
   const wrap = box.children.find((w) => !!findIn(w, (n) => n.id === 'prov_' + key));
   return wrap ? findIn(wrap, (n) => /prov-field-error/.test(n.className || '')) : null;
 };
-const provUse = (sb, code) => findIn(el(sb, 'provUses'), (n) => n.id === 'provUse_' + code);
+const provModeOf = (sb) => (el(sb, 'provModeTotals').checked === true ? 'totals' : 'subjects');
+function setMode(sb, mode) { el(sb, 'provModeTotals').checked = mode === 'totals'; el(sb, 'provModeSubjects').checked = mode !== 'totals'; sb.context.ScoreAppUi.provChangeMode(); }
+const provBadge = (sb, key) => { const s = provSel(sb, key); return s ? findIn(sb.document.getElementById(/^total/.test(key) ? 'provTotals' : 'provSubjects'), (n) => n.id === 'prov_' + key + '_badge') : null; };
 const provStatusText = (sb) => flatten(el(sb, 'provStatus'));
 function lowerCareer(srv, grade, examYear) {
   const wrap = (fn) => (p, n) => { const r = fn(p, n); if (r && r.entry) Object.assign(r.entry, { grade: grade, examYear: examYear, completionRequired: false, canComplete: false }); return r; };
@@ -371,7 +377,6 @@ function addOptions(sb, id, values) { // the fake DOM does not parse <option> of
 }
 function loadWithSelects(h, opts) {
   const sb = loadSandbox(h, opts);
-  addOptions(sb, 'provMode', ['subjects', 'totals']);
   addOptions(sb, 'gradeLevelSelect', ['中1', '中2', '中3']);
   addOptions(sb, 'gradeTermSelect', ['前期', '後期']);
   return sb;
@@ -393,34 +398,42 @@ function loadWithSelects(h, opts) {
     const g = provCalls(sb, 'getStudentProvisionalGrade');
     check_(activeStep(sb) === 'provisional' && g.length === 1 && g[0].payload.studentId === 'S9002' && 'classroomSession' in g[0].payload && !('homeToken' in g[0].payload) && !('accessToken' in g[0].payload) &&
       provCalls(sb, 'saveStudentProvisionalGrade').length === 0, 'P3 開くと取得だけ（教室の署名付きセッション・書き込みなし）');
-    check_(el(sb, 'provMode').value === 'subjects' && el(sb, 'provSubjectsBlock').hidden === false && el(sb, 'provTotalsBlock').hidden === true &&
+    check_(el(sb, 'provModeTotals').checked !== true && /is-selected/.test(el(sb, 'provModeSubjectsLabel').className) && !/is-selected/.test(el(sb, 'provModeTotalsLabel').className) &&
+      el(sb, 'provSubjectsBlock').hidden === false && el(sb, 'provTotalsBlock').hidden === true &&
       P_SUBJ.every((k) => provSel(sb, k) && provSel(sb, k).value === '' && provSel(sb, k).options[0].textContent === '未入力' && provSel(sb, k).options.length === 6) &&
       provSel(sb, 'total9').options.length === 38 && provSel(sb, 'total3').options[1].value === '3' && provSel(sb, 'totalSub4').options[17].value === '20',
-    'P4 上部は2択の選択欄、各値は標準の選択欄（初期値は未入力・教科1〜5・3科3〜15・副4科4〜20・9科9〜45）');
+    'P4 上部は「入力方法」の2択（教科別が選択中）、各値は標準の選択欄（初期値は未入力・教科1〜5・3科3〜15・副4科4〜20・9科9〜45）');
     provSel(sb, 'english').value = '4';
-    el(sb, 'provMode').value = 'totals'; sb.context.ScoreAppUi.provChangeMode();
-    const shown = el(sb, 'provSubjectsBlock').hidden === true && el(sb, 'provTotalsBlock').hidden === false;
-    el(sb, 'provMode').value = 'subjects'; sb.context.ScoreAppUi.provChangeMode();
-    check_(shown && provSel(sb, 'english').value === '4', 'P5 方式の切替は選んだ方式の項目だけを表示し、入力途中の値も消さない');
+    setMode(sb, 'totals');
+    const shown = el(sb, 'provSubjectsBlock').hidden === true && el(sb, 'provTotalsBlock').hidden === false && /is-selected/.test(el(sb, 'provModeTotalsLabel').className) &&
+      !/is-selected/.test(el(sb, 'provModeSubjectsLabel').className);
+    provSel(sb, 'total3').value = '11';
+    setMode(sb, 'subjects');
+    const back = provSel(sb, 'english').value === '4';
+    setMode(sb, 'totals');
+    check_(shown && back && provSel(sb, 'total3').value === '11', 'P5 方式の切替（往復）は選んだ方式の項目だけを表示し、入力途中の値（教科・合計とも）を消さない。選択中が分かる');
+    provSel(sb, 'total3').value = '';
     provSel(sb, 'english').value = '';
-    el(sb, 'provMode').value = 'totals'; sb.context.ScoreAppUi.provChangeMode();
+    setMode(sb, 'totals');
     provSel(sb, 'total5').value = '20';
     provSel(sb, 'total9').value = '36';
-    provUse(sb, 'tokyo').checked = true;
     sb.context.ScoreAppUi.provToConfirm();
     const cf = flatten(el(sb, 'provConfirmRows'));
-    check_(activeStep(sb) === 'provisional-confirm' && /20（入力）/.test(cf) && /36（入力）/.test(cf) && /都立（換算内申）/.test(cf) && provCalls(sb, 'saveStudentProvisionalGrade').length === 0,
-      'P6 確認画面：入力した値（入力の印つき）と使う予定。まだ送らない');
+    check_(activeStep(sb) === 'provisional-confirm' && /5科 +20/.test(cf) && /9科 +36/.test(cf) && /3科 +未入力/.test(cf) && !/使う予定|都立（換算内申）|私立/.test(cf) &&
+      el(sb, 'provConfirmRows').children.every((r) => r.className === 'prov-confirm-row') && provCalls(sb, 'saveStudentProvisionalGrade').length === 0,
+      'P6 確認画面：短い名前で入力した値だけ（使う予定は尋ねない）。まだ送らない');
     sb.context.ScoreAppUi.provSave();
     await tick(10);
     const sv = provCalls(sb, 'saveStudentProvisionalGrade');
     const pl = sv[0] && sv[0].payload;
-    check_(sv.length === 1 && pl.expectedRevision === 0 && pl.inputMode === 'totals' && JSON.stringify(pl.uses) === '["tokyo"]' &&
+    check_(sv.length === 1 && pl.expectedRevision === 0 && pl.inputMode === 'totals' && !('uses' in pl) &&
       P_SUBJ.every((k) => k in pl.subjects && pl.subjects[k] === null) && pl.totals.total5 === 20 && pl.totals.total9 === 36 && pl.totals.total3 === null && pl.totals.totalSub4 === null,
-    'P7 保存は1回だけ：9教科と4つの合計をすべて（空欄はnull）＋読んだrevision');
+    'P7 保存は1回だけ：9教科と4つの合計をすべて（空欄はnull）＋読んだrevision。用途は送らない（対応したサーバー）');
     const st = provStatusText(sb);
-    check_(activeStep(sb) === 'provisional' && /16（計算/.test(st) && /52 \/ 65/.test(st) && /240点/.test(st) && /登録完了/.test(st) && /保存しました/.test(el(sb, 'provMessage').textContent),
-      'P8 保存後：副教科4科16（計算）・換算内申52/65・調査書点240・登録完了（サーバーの計算結果）');
+    const msg8 = el(sb, 'provMessage').textContent;
+    check_(activeStep(sb) === 'provisional' && /副教科4科合計 +16 +自動計算（9科＝5科＋副教科4科）/.test(st) && /換算内申 +都立・標準の5教科受検 +52 \/ 65/.test(st) && /240点/.test(st) &&
+      !/登録完了|使う予定/.test(st) && /^保存しました。/.test(msg8) && /5科合計 登録済み/.test(msg8) && /副教科4科合計 計算済み/.test(msg8) && /都立の換算内申 計算可/.test(msg8) && !/3科合計/.test(msg8),
+      'P8 保存後：副教科4科16（自動計算：9科＝5科＋副教科4科）・換算内申52/65（説明は別行）・調査書点240、保存結果に「5科合計 登録済み」「都立の換算内申 計算可」');
     check_(provSel(sb, 'total5').disabled === true && provSel(sb, 'total9').disabled === true && provSel(sb, 'total3').disabled === false && /出願基準を満たしたかどうかは別/.test(st),
       'P9 保存済みの値は固定（未入力の3科は追加できる）・「数値がそろった」と出願基準は別と表示');
     // contradiction: 副4科16 with 9科35 is impossible -> the reason under the field, the input stays, nothing saved
@@ -432,7 +445,7 @@ function loadWithSelects(h, opts) {
     prov.db.totals.total9 = null; prov.db.totals.total5 = null; prov.db.totals.totalSub4 = null; prov.db.rev = 2;
     sb.context.ScoreAppUi.provReload();
     await tick(10);
-    el(sb, 'provMode').value = 'totals'; sb.context.ScoreAppUi.provChangeMode();
+    setMode(sb, 'totals');
     provSel(sb, 'total5').value = '20'; provSel(sb, 'totalSub4').value = '16'; provSel(sb, 'total9').value = '35';
     sb.context.ScoreAppUi.provToConfirm();
     sb.context.ScoreAppUi.provSave();
@@ -625,16 +638,133 @@ function loadWithSelects(h, opts) {
       targetSchools: [{ priority: 1, displayName: '合成都立A高校 普通科', requirement: { status: 'NOT_COMPUTABLE', reasons: ['中3の正式な評定（前期または後期）がまだ登録されていません。'] }, provisionalRequirement: req(329, 500) }]
     };
     const t3 = flatten(HV.buildTargetSchoolsView(doc, g3));
-    check_(/中3 仮評定による参考値/.test(t3) && /合計だけで計算しています/.test(t3) && /登録完了/.test(t3) && /必要当日点（正式な評定）/.test(t3) && /必要当日点（中3 仮評定による参考値）/.test(t3) && /329点（500点満点）/.test(t3),
-      'V4 中3：「中3 仮評定による参考値」を正式な評定と分けて表示（合計方式は合計だけ）・学校別の当日点も別の行');
+    check_(/中3 仮評定による参考値/.test(t3) && /合計だけで計算しています/.test(t3) && /そろっている数値：5科・副教科4科・9科・都立の換算内申/.test(t3) && !/登録完了|使う予定/.test(t3) && /必要当日点（正式な評定）/.test(t3) && /必要当日点（中3 仮評定による参考値）/.test(t3) && /329点（500点満点）/.test(t3),
+      'V4 中3：「中3 仮評定による参考値」を正式な評定と分けて表示（合計方式は合計だけ・そろっている数値を表示し、用途の状態は出さない）・学校別の当日点も別の行');
     const old = flatten(HV.buildTargetSchoolsView(doc, { examYear: 2027, targetLabel: '60％合格目安', grade: null, targetSchools: [{ priority: 1, displayName: 'X', requirement: req(300, 500) }] }));
     check_(/必要当日点 300点（500点満点）/.test(old) && !/仮評定/.test(old) && !/標準方式/.test(old), 'V5 仮評定がない中3の表示は従来どおり');
+  }
+  // ---- U: PROVISIONAL-UI（2026-12-03）：スマホで全文が読める表示・用途を尋ねない・保存結果と使える数値
+  {
+    const open = async (prov) => {
+      const sb = loadWithSelects(handlers(Object.assign({}, prov.handlers)));
+      await tick(6);
+      await pick(sb, 1);
+      sb.context.ScoreAppUi.showProvisional();
+      await tick(10);
+      return sb;
+    };
+    const save = async (sb) => { sb.context.ScoreAppUi.provToConfirm(); sb.context.ScoreAppUi.provSave(); await tick(10); };
+    // empty record
+    const prov0 = makeProvServer();
+    const sb0 = await open(prov0);
+    const card0 = el(sb0, 'provStatus').children[0];
+    check_(!!card0 && card0.className === 'prov-status' && card0.children.length === 2 && /まだ入力されていません/.test(flatten(card0)) && !/換算内申|算出できません/.test(flatten(card0)),
+      'U1 未入力：集計は「まだ入力されていません」の1行だけ（空の合計や「算出できません」を並べず、最初の入力欄を押し出さない）');
+    setMode(sb0, 'totals');
+    const s3 = provSel(sb0, 'total3');
+    const row3 = el(sb0, 'provTotals').children[0];
+    const lab3 = findIn(row3, (n) => n.tagName === 'LABEL');
+    const sub3 = findIn(row3, (n) => n.className === 'prov-sub');
+    const labSub = findIn(el(sb0, 'provTotals').children[2], (n) => n.tagName === 'LABEL');
+    check_(lab3 && lab3.textContent === '3科' && lab3.htmlFor === 'prov_total3' && sub3 && sub3.textContent === '英語・数学・国語（3〜15）' &&
+      labSub.textContent === '副教科4科' && /音楽・美術・保健体育・技術家庭（4〜20）/.test(flatten(el(sb0, 'provTotals').children[2])) &&
+      findIn(el(sb0, 'provTotals').children[3], (n) => n.tagName === 'LABEL').textContent === '9科' && /（9〜45）/.test(flatten(el(sb0, 'provTotals').children[3])) &&
+      String(s3.getAttribute('aria-describedby')).split(' ').indexOf('prov_total3_sub') !== -1 && s3.options[0].textContent === '未入力',
+    'U2 合計の行の見出しは「3科」「5科」「副教科4科」「9科」、内訳と範囲は補足（ラベルは各選択欄に関連付け）');
+    const subjRow = findIn(el(sb0, 'provSubjects').children[0], (n) => n.tagName === 'LABEL');
+    check_(subjRow.textContent === '英語' && subjRow.htmlFor === 'prov_english' && el(sb0, 'provSubjects').children.every((w) => w.className === 'prov-field' && w.children[0].className === 'prov-row'),
+      'U3 教科別の行も専用の行（共有の .subject-row の幅設定は使わない）・ラベルを関連付け');
+    // 3科 only
+    provSel(sb0, 'total3').value = '12';
+    await save(sb0);
+    const st3 = flatten(el(sb0, 'provStatus'));
+    const m3 = el(sb0, 'provMessage').textContent;
+    check_(prov0.db.totals.total3 === 12 && /✓ 3科合計 登録済み/.test(st3) && !/5科合計|9科合計|都立の換算内申 計算可/.test(st3) &&
+      /計算には5科と副教科4科の合計が必要です/.test(st3) && !/都立の換算には追加の入力/.test(st3) && m3 === '保存しました。\n3科合計 登録済み',
+    'U4 3科12だけ保存：「3科合計 登録済み」だけ（5科・9科・都立は完了扱いにしない）。換算内申の欄は足りない情報を短い文で示す');
+    check_((provBadge(sb0, 'total3') || {}).textContent === '登録済み' && provSel(sb0, 'total3').disabled === true && provSel(sb0, 'total5').disabled === false,
+      'U5 保存後：登録済みの3科は固定（「登録済み」）、空欄の5科は追記できる');
+    // 都立志望校あり・換算できない
+    const provT = makeProvServer();
+    provT.db.totals.total5 = 20; provT.db.rev = 1; provT.db.tokyoImplied = true;
+    const sbT = await open(provT);
+    const stT = flatten(el(sbT, 'provStatus'));
+    check_(/・都立の換算には追加の入力が必要です/.test(stT) && /計算には副教科4科の合計（または9科）が必要です/.test(stT) && /✓ 5科合計 登録済み/.test(stT),
+      'U6 都立志望校があり換算できないときは「都立の換算には追加の入力が必要です」、足りないのは副教科4科（または9科）');
+    // 9科 only: no breakdown
+    const prov9 = makeProvServer();
+    prov9.db.totals.total9 = 36; prov9.db.rev = 1;
+    const sb9 = await open(prov9);
+    const st9 = flatten(el(sb9, 'provStatus'));
+    check_(/✓ 9科合計 登録済み/.test(st9) && !/5科合計|副教科4科合計/.test(st9) && provSel(sb9, 'total5').value === '' && provSel(sb9, 'totalSub4').value === '' &&
+      /計算には5科と副教科4科の合計が必要です（片方と9科でも計算できます）/.test(st9), 'U7 9科だけ：内訳は推定しない（5科・副教科4科は空欄のまま）');
+    // all 9 subjects 4: sums from the subjects are 「自動計算（教科別の合計）」, same 換算52/240
+    const provS = makeProvServer();
+    const sbS = await open(provS);
+    P_SUBJ.forEach((k) => { provSel(sbS, k).value = '4'; provSel(sbS, k).onchange(); });
+    check_((provBadge(sbS, 'total5') || {}).textContent === '自動計算' && /prov-badge-auto/.test((provBadge(sbS, 'total5') || {}).className) && (provBadge(sbS, 'total9') || {}).textContent === '自動計算',
+      'U8 教科がそろって決まる合計には「自動計算」を付ける（入力欄）');
+    sbS.context.ScoreAppUi.provToConfirm();
+    const cfS = flatten(el(sbS, 'provConfirmRows'));
+    check_(/5科 +20（自動計算）/.test(cfS) && /副教科4科 +16（自動計算）/.test(cfS) && !/教科別から計算/.test(cfS), 'U9 確認画面：自動計算の値は「（自動計算）」');
+    sbS.context.ScoreAppUi.provSave();
+    await tick(10);
+    const stS = flatten(el(sbS, 'provStatus'));
+    check_(/5科合計 +20 +自動計算（教科別の合計）/.test(stS) && /52 \/ 65/.test(stS) && /240点/.test(stS) && /都立の換算内申 計算可/.test(el(sbS, 'provMessage').textContent),
+      'U10 全9科4：合計は「自動計算（教科別の合計）」・換算52/65・調査書点240（5科20・9科36と同じ結果）');
+    // saved 5科・9科 -> 副教科4科 from the totals: never 「教科別から計算」
+    const provC = makeProvServer();
+    provC.db.totals.total5 = 20; provC.db.totals.total9 = 36; provC.db.rev = 1;
+    const sbC = await open(provC);
+    sbC.context.ScoreAppUi.provToConfirm();
+    const cfC = flatten(el(sbC, 'provConfirmRows'));
+    check_((provBadge(sbC, 'totalSub4') || {}).textContent === '自動計算' && /副教科4科 +16（自動計算）/.test(cfC) && !/教科別/.test(cfC) &&
+      /自動計算（9科＝5科＋副教科4科）/.test(flatten(el(sbC, 'provStatus'))) && !/教科別の合計/.test(flatten(el(sbC, 'provStatus'))),
+    'U11 合計同士（5科・9科）から求めた副教科4科は「自動計算（9科＝5科＋副教科4科）」で、「教科別」とは表示しない');
+    // the previous server (uses required): the saved uses are sent back unchanged, never cleared
+    const provOld = makeProvServer({ usesOptional: false });
+    provOld.db.totals.total3 = 12; provOld.db.rev = 1; provOld.db.uses = ['private3', 'private5'];
+    const sbO = await open(provOld);
+    setMode(sbO, 'totals');
+    provSel(sbO, 'total5').value = '20';
+    await save(sbO);
+    const plO = provCalls(sbO, 'saveStudentProvisionalGrade')[0].payload;
+    check_(JSON.stringify(plO.uses) === '["private3","private5"]' && provOld.db.uses.join() === 'private3,private5' && provOld.db.totals.total5 === 20,
+      'U12 用途の項目が必要な以前のサーバーには、保存済みの用途をそのまま送り返す（空配列で消さない）');
+    // the current server: uses left out, the saved ones stay
+    const provNew = makeProvServer();
+    provNew.db.totals.total3 = 12; provNew.db.rev = 1; provNew.db.uses = ['tokyo'];
+    const sbN = await open(provNew);
+    setMode(sbN, 'totals');
+    provSel(sbN, 'total5').value = '20';
+    await save(sbN);
+    check_(!('uses' in provCalls(sbN, 'saveStudentProvisionalGrade')[0].payload) && provNew.db.uses.join() === 'tokyo', 'U13 対応したサーバーには用途を送らない（保存済みの用途はサーバーが保持）');
+    // contradiction / teacher permission
+    const provX = makeProvServer();
+    const sbX = await open(provX);
+    setMode(sbX, 'subjects');
+    setMode(sbX, 'totals');
+    provSel(sbX, 'total5').value = '20'; provSel(sbX, 'totalSub4').value = '16'; provSel(sbX, 'total9').value = '35';
+    setMode(sbX, 'subjects');
+    await save(sbX);
+    check_(provModeOf(sbX) === 'totals' && /35/.test((provErr(sbX, 'total9') || {}).textContent || '') && provX.db.rev === 0, 'U14 矛盾は該当の合計欄に理由を出し、その入力方法を表示（保存しない）');
+    const provG = makeProvServer();
+    provG.db.totals.total3 = 12; provG.db.rev = 1; provG.db.grantedAt = '2026-12-03T01:02:03.000Z';
+    const sbG = await open(provG);
+    check_((provBadge(sbG, 'total3') || {}).textContent === '' && provSel(sbG, 'total3').disabled === false, 'U15 先生の許可中は登録済みの値も選び直せる（「登録済み」の印を外す）');
+    provSel(sbG, 'total3').value = '13';
+    await save(sbG);
+    const plG = provCalls(sbG, 'saveStudentProvisionalGrade')[0].payload;
+    check_(plG.editGrantedAt === '2026-12-03T01:02:03.000Z' && provG.db.totals.total3 === 13 && provG.db.grantedAt === null && provSel(sbG, 'total3').disabled === true &&
+      (provBadge(sbG, 'total3') || {}).textContent === '登録済み', 'U16 許可による1回の修正を保存すると、再び固定（「登録済み」）');
   }
   // ---- 静的確認
   {
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
-    check_(['step-provisional', 'step-provisional-confirm', 'showProvisionalBtn', 'provMode', 'provSubjectsBlock', 'provTotalsBlock'].every((id) => html.indexOf('id="' + id + '"') !== -1) &&
-      /<option value="subjects">9教科を個別に入力<\/option>/.test(html) && /<option value="totals">学校から伝えられた合計を入力<\/option>/.test(html), 'S1 index.html：仮評定の画面・2択の選択欄・メニューのボタン');
+    check_(['step-provisional', 'step-provisional-confirm', 'showProvisionalBtn', 'provModeGroup', 'provSubjectsBlock', 'provTotalsBlock'].every((id) => html.indexOf('id="' + id + '"') !== -1) &&
+      /<legend class="prov-mode-legend">入力方法<\/legend>/.test(html) && /type="radio" name="provModeChoice" id="provModeSubjects" value="subjects"/.test(html) &&
+      /type="radio" name="provModeChoice" id="provModeTotals" value="totals"/.test(html) && /<span>教科別<\/span>/.test(html) && /<span>合計<\/span>/.test(html) &&
+      /学校で分かった分だけ入力できます/.test(html) && !/id="provMode"|id="provUses"|この内申を使う予定/.test(html), 'S1 index.html：仮評定の画面・「入力方法」の2択（教科別／合計）・使う予定の欄はない・メニューのボタン');
     const app = fs.readFileSync(path.join(PUBLIC_DIR, 'app.js'), 'utf8');
     const blk = app.slice(app.indexOf('// ===== CAREER-GRADES-3 (2026-11-30): 中3の仮評定'), app.indexOf('// ===== 戻る操作 ====='));
     check_(!/localStorage|sessionStorage|console\.log/.test(blk) && /ScoreApi\.post\('saveStudentProvisionalGrade'/.test(blk) && /ScoreApi\.read\('getStudentProvisionalGrade'/.test(blk),
@@ -644,8 +774,8 @@ function loadWithSelects(h, opts) {
   {
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
     const vs = (html.match(/\.(?:js|css)\?v=([0-9a-z]+)/g) || []).map((m) => m.split('?v=')[1]);
-    check_(vs.length === 6 && vs.every((v) => v === vs[0]) && ['20261130c', '20261201a', '20261201b'].indexOf(vs[0]) === -1,
-      'S3 index.htmlのCSS・JS 6件は同じ版番号で、第1段の公開版（20261130c）・第2/3段の候補0de6b9c（20261201a）・入塾前点数の候補97a67e4（20261201b）とは別');
+    check_(vs.length === 6 && vs.every((v) => v === vs[0]) && ['20261130c', '20261201a', '20261201b', '20261201c'].indexOf(vs[0]) === -1,
+      'S3 index.htmlのCSS・JS 6件は同じ版番号で、第1段の公開版（20261130c）・第2/3段（20261201a）・入塾前点数の候補（20261201b）・公開中の623d02c（20261201c）とは別');
   }
   console.log('=== career_grades_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');
   if (fail) process.exitCode = 1;

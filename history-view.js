@@ -260,7 +260,6 @@
   }
 
   var PROVISIONAL_TOTAL_ROWS = [['total3', '英数国3科（15点満点）'], ['total5', '5科（25点満点）'], ['totalSub4', '副教科4科（20点満点）'], ['total9', '9科（45点満点）']];
-  var PROVISIONAL_STATUS = { complete: '登録完了', incomplete: '一部入力', useUnknown: '使う予定が未確認', empty: '未入力' };
 
   function buildTargetSchoolsView(doc, view) {
     var v = view || {};
@@ -292,7 +291,10 @@
     if (pv) {
       var pc = el(doc, 'div', 'view-card');
       pc.appendChild(el(doc, 'div', 'view-card-title', pv.label || '中3 仮評定による参考値'));
-      pc.appendChild(el(doc, 'div', 'hint', '仮評定の登録状態：' + (PROVISIONAL_STATUS[pv.status] || '')));
+      // PROVISIONAL-UI (2026-12-03): what the saved values give (no use / 登録完了 wording; the student is not asked for uses)
+      var pvReady = PROVISIONAL_TOTAL_ROWS.filter(function (r) { return isNumber(((pv.totals || {})[r[0]] || {}).value); }).map(function (r) { return r[1].replace(/（.*）$/, ''); });
+      if (isNumber(pv.kansanNaishin)) pvReady.push('都立の換算内申');
+      pc.appendChild(el(doc, 'div', 'hint', 'そろっている数値：' + (pvReady.length ? pvReady.join('・') : 'なし')));
       if (!pv.subjects) pc.appendChild(el(doc, 'div', 'hint', '学校から伝えられた合計だけで計算しています（教科別の内訳はありません）。'));
       PROVISIONAL_TOTAL_ROWS.forEach(function (r) {
         var t = (pv.totals || {})[r[0]] || {};
