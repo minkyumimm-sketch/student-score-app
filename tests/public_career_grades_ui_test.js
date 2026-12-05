@@ -680,6 +680,9 @@ function loadWithSelects(h, opts) {
       { kind: 'school', title: '学校の方式・目安の不足', messages: ['この学校・学科の入試方式がまだ登録されていません。', 'この学校・学科の60％合格目安がまだ登録されていません。'] }]) }] })));
     check_(count(n4, /学校の方式・目安の不足/g) === 1 && /・学校の方式・目安の不足：この学校・学科の入試方式がまだ登録されていません。この学校・学科の60％合格目安がまだ登録されていません。/.test(n4),
       'R7 同じ分類の理由が複数あっても見出しは1回（隔離QAのS0002で発見）');
+    const stackedOf = (node) => { let n = 0; (function walk(x) { if (/\bstacked\b/.test(x.className || '')) n++; (x.children || []).forEach(walk); })(node); return n; };
+    check_(stackedOf(HV.buildTargetSchoolsView(doc, g3new)) === 3 && stackedOf(HV.buildTargetSchoolsView(doc, lowerView)) === 0 && stackedOf(HV.buildTargetSchoolsView(doc, g3)) === 0,
+      'R8 中3の目安の行は見出しと値を縦に並べる（360pxで横に詰めて折り返さない）・従来の表示はそのまま');
     const lowerNew = flatten(HV.buildTargetSchoolsView(doc, Object.assign({}, lowerView, { provisionalOnly: true })));
     check_(lowerNew === t1, 'R6 中1・中2の表示は従来のまま');
   }

@@ -242,15 +242,22 @@
   }
 
   // CAREER-GRADES-3 (2026-11-30): one school's required score (shared by the formal, the 仮評定 and the 中1・中2 views).
-  function appendRequirement(doc, card, req, label) {
+  // TOKYO-R9-PROVISIONAL: stacked = the long label on its own line and the value under it (no side-by-side wrap at 360px).
+  function requirementRow(doc, name, value, stacked) {
+    var row = summaryRow(doc, name, value);
+    if (stacked) row.className += ' stacked';
+    return row;
+  }
+
+  function appendRequirement(doc, card, req, label, stacked) {
     var r = req || {};
     var name = label || '必要当日点';
     if (r.status === 'NOT_COMPUTABLE') {
-      card.appendChild(summaryRow(doc, name, '算出できません'));
+      card.appendChild(requirementRow(doc, name, '算出できません', stacked));
       (r.reasons || []).forEach(function (x) { card.appendChild(el(doc, 'div', 'hint', '・' + x)); });
       return;
     }
-    if (r.status === 'OK') card.appendChild(summaryRow(doc, name, r.requiredRawScore + '点（' + r.rawScoreMax + '点満点）'));
+    if (r.status === 'OK') card.appendChild(requirementRow(doc, name, r.requiredRawScore + '点（' + r.rawScoreMax + '点満点）', stacked));
     card.appendChild(el(doc, 'div', 'hint', r.message || ''));
     // STUDENT-VIEW-ESATJ-LABEL (2026-11-29): per school. A target without ESAT-J says so (no ESAT-J points are added);
     // the ESAT-J note appears only for a school whose calculation really used ESAT-J.
@@ -268,13 +275,13 @@
     var e = est || {};
     var name = e.label || '必要当日点（中3の仮評定による目安）';
     if (e.status === 'NOT_COMPUTABLE') {
-      card.appendChild(summaryRow(doc, name, '算出できません'));
+      card.appendChild(requirementRow(doc, name, '算出できません', true));
       (Array.isArray(e.reasonGroups) ? e.reasonGroups : []).forEach(function (g) { // one line per group (title once)
         card.appendChild(el(doc, 'div', 'hint', '・' + g.title + '：' + (g.messages || []).join('')));
       });
       return;
     }
-    appendRequirement(doc, card, e, name);
+    appendRequirement(doc, card, e, name, true);
   }
 
   function buildProvisionalCard(doc, pv, guide) {

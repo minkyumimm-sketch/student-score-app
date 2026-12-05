@@ -125,6 +125,15 @@ select {
   border-bottom: 1px solid #eee;
   font-size: 18px;
 }
+/* TOKYO-R9-PROVISIONAL (2026-12-05): a long label (必要当日点（中3の仮評定による目安）) on its own line, the value below it */
+.summary-row.stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.summary-row.stacked > span:last-child {
+  font-weight: bold;
+}
 .message {
   margin-top: 14px;
   font-size: 15px;
