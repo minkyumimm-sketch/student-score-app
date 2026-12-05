@@ -2268,6 +2268,8 @@
   // ===== EXAM-GUIDANCE-STUDENT-VIEW: 中3本人の志望校（家庭用リンクのみ・読み取り専用） =====
   // サーバー（getStudentTargetSchoolsView、auth 'home'）がリンクから生徒を決め、在籍・中3・対象年度を確認する。
   // 正式な評定（前期・後期）だけで計算した内申・必要当日点を表示する。生徒による志望校の登録・編集はしない。
+  // TOKYO-R9-PROVISIONAL (2026-12-05): 中3 は、サーバーが provisionalOnly を返すとき中3の仮評定による目安だけを表示する
+  // （HV.buildTargetSchoolsView が判断。中1・中2 と旧サーバーの応答は従来どおり）。
   var targetSchoolsSeq_ = 0;
 
   function resetTargetSchoolsView_() {

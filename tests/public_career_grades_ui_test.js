@@ -642,6 +642,42 @@ function loadWithSelects(h, opts) {
       'V4 中3：「中3 仮評定による参考値」を正式な評定と分けて表示（合計方式は合計だけ・そろっている数値を表示し、用途の状態は出さない）・学校別の当日点も別の行');
     const old = flatten(HV.buildTargetSchoolsView(doc, { examYear: 2027, targetLabel: '60％合格目安', grade: null, targetSchools: [{ priority: 1, displayName: 'X', requirement: req(300, 500) }] }));
     check_(/必要当日点 300点（500点満点）/.test(old) && !/仮評定/.test(old) && !/標準方式/.test(old), 'V5 仮評定がない中3の表示は従来どおり');
+    // TOKYO-R9-PROVISIONAL (2026-12-05): a server that returns provisionalOnly -> 中3 sees ONLY the 仮評定 estimate
+    // (synthetic values; 398 = ceil((700 - 143) x 500 / 700) for a made-up 目安 700 / 1000).
+    const NC = (groups) => ({ status: 'NOT_COMPUTABLE', requiredRawScore: null, rawScoreMax: null, message: '', reasons: [], label: '必要当日点（中3の仮評定による目安）', reasonGroups: groups });
+    const g3new = {
+      examYear: 2027, studentGrade: '中3', targetLabel: '60％合格目安', provisionalOnly: true, estimateLabel: '必要当日点（中3の仮評定による目安）',
+      estimateNote: '中3の仮評定（学校から伝えられた値を自分で入力したもの）による目安です。実際の入試では、中学校が作成する調査書（正式な評定）が使われます。',
+      grade: { label: '中3 前期（2026年度）', isComplete: true, sonNaishin: 36, kansanNaishin: 52, referenceScore300: 240 },
+      provisional: { subjects: null, totals: { total3: { value: null }, total5: { value: 11 }, totalSub4: { value: 10 }, total9: { value: 21 } }, kansanNaishin: 31, kansanMax: 65, referenceScore300: 143 },
+      provisionalGuide: { ready: true, missing: null, entryHint: null, canEnter: true },
+      targetSchools: [
+        { priority: 1, displayName: '合成都立A高校 普通科', requirement: req(250, 500), provisionalRequirement: req(398, 500), estimate: Object.assign(req(398, 500), { label: '必要当日点（中3の仮評定による目安）', reasonGroups: [] }) },
+        { priority: 2, displayName: '合成都立B高校 普通科', requirement: req(250, 500), estimate: NC([{ kind: 'method', title: '選抜方式が計算未対応', messages: ['この学校・学科の選抜方式（7：3と10：0の選択型）は、まだ計算に対応していません。'] }]) },
+        { priority: 3, displayName: '合成都立C高校 理数科', requirement: req(250, 500), estimate: NC([{ kind: 'school', title: '学校の方式・目安の不足', messages: ['この学校・学科の入試方式がまだ登録されていません。'] }]) }
+      ]
+    };
+    const n1 = flatten(HV.buildTargetSchoolsView(doc, g3new));
+    const count = (s, re) => (s.match(re) || []).length;
+    check_(count(n1, /必要当日点（中3の仮評定による目安）/g) === 3 && /必要当日点（中3の仮評定による目安） 398点（500点満点）/.test(n1) && !/250点/.test(n1) &&
+      !/正式な評定（前期または後期）|内申点（正式な評定）|使用した評定|必要当日点（正式な評定）|中3 前期/.test(n1),
+      'R1 新サーバー：中3は仮評定の目安だけを各校1件（正式評定の結果行・未登録の警告・入力案内は出さない）');
+    check_(/換算内申（65点満点） 31点/.test(n1) && /調査書点（300点満点換算） 143点/.test(n1) && /・選抜方式が計算未対応：この学校・学科の選抜方式（7：3と10：0の選択型）/.test(n1) &&
+      /・学校の方式・目安の不足：この学校・学科の入試方式がまだ登録されていません/.test(n1) && !/仮評定の不足/.test(n1),
+      'R2 仮評定の換算31・調査書点143、理由は分類つきで該当するものだけ');
+    check_(/調査書（正式な評定）が使われます/.test(n1) && !/不要/.test(n1), 'R3 注記：実際の入試では調査書（正式な評定）が使われる（提出不要と読める表現なし）');
+    const n2 = flatten(HV.buildTargetSchoolsView(doc, Object.assign({}, g3new, {
+      provisional: { subjects: null, totals: { total3: { value: null }, total5: { value: 11 }, totalSub4: { value: null }, total9: { value: null } }, kansanNaishin: null, kansanMax: 65, referenceScore300: null },
+      provisionalGuide: { ready: false, missing: '副教科4科の合計（または9科の合計）をもう一つ入力すると計算できます。', entryHint: 'このリンクでは入力できません。教室の端末か入力用のリンクで入力してください。', canEnter: false },
+      targetSchools: [{ priority: 1, displayName: '合成都立A高校 普通科', requirement: req(250, 500), estimate: NC([{ kind: 'provisional', title: '仮評定の不足', messages: ['副教科4科の合計（または9科の合計）をもう一つ入力すると計算できます。'] }]) }]
+    })));
+    check_(/副教科4科の合計（または9科の合計）をもう一つ入力すると計算できます。/.test(n2) && /このリンクでは入力できません/.test(n2) && /・仮評定の不足：副教科4科の合計/.test(n2) &&
+      /必要当日点（中3の仮評定による目安） 算出できません/.test(n2) && !/250点/.test(n2), 'R4 仮評定が足りない：不足する入力を示し、入口の案内はサーバーの値どおり（閲覧のみ）');
+    const n3 = flatten(HV.buildTargetSchoolsView(doc, Object.assign({}, g3new, { provisional: null, provisionalGuide: { ready: false, missing: '中3の仮評定がまだ入力されていません。', entryHint: '「仮評定を入力・確認する」から入力できます。', canEnter: true }, targetSchools: [] })));
+    check_(/中3の仮評定がまだ入力されていません。/.test(n3) && /「仮評定を入力・確認する」から入力できます。/.test(n3) && /志望校はまだ登録されていません/.test(n3) && !/内申点（正式な評定）/.test(n3),
+      'R5 仮評定なし（正式評定のみ）：仮評定の入力へ案内し、正式評定の欄は出さない');
+    const lowerNew = flatten(HV.buildTargetSchoolsView(doc, Object.assign({}, lowerView, { provisionalOnly: true })));
+    check_(lowerNew === t1, 'R6 中1・中2の表示は従来のまま');
   }
   // ---- U: PROVISIONAL-UI（2026-12-03）：スマホで全文が読める表示・用途を尋ねない・保存結果と使える数値
   {

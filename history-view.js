@@ -261,9 +261,62 @@
 
   var PROVISIONAL_TOTAL_ROWS = [['total3', '英数国3科（15点満点）'], ['total5', '5科（25点満点）'], ['totalSub4', '副教科4科（20点満点）'], ['total9', '9科（45点満点）']];
 
+  // TOKYO-R9-PROVISIONAL (2026-12-05): one school's estimate from the 中3 仮評定 (server: targetSchools[i].estimate).
+  // A required score that can't be computed lists only the reason groups the server returned (仮評定の不足 /
+  // 学校の方式・目安の不足 / 選抜方式が計算未対応 / ESAT-J), each with its messages.
+  function appendEstimate(doc, card, est) {
+    var e = est || {};
+    var name = e.label || '必要当日点（中3の仮評定による目安）';
+    if (e.status === 'NOT_COMPUTABLE') {
+      card.appendChild(summaryRow(doc, name, '算出できません'));
+      (Array.isArray(e.reasonGroups) ? e.reasonGroups : []).forEach(function (g) {
+        (g.messages || []).forEach(function (m) { card.appendChild(el(doc, 'div', 'hint', '・' + g.title + '：' + m)); });
+      });
+      return;
+    }
+    appendRequirement(doc, card, e, name);
+  }
+
+  function buildProvisionalCard(doc, pv, guide) {
+    var pc = el(doc, 'div', 'view-card');
+    pc.appendChild(el(doc, 'div', 'view-card-title', '中3の仮評定（自分で入力した値）'));
+    if (pv) {
+      if (!pv.subjects) pc.appendChild(el(doc, 'div', 'hint', '学校から伝えられた合計だけで計算しています（教科別の内訳はありません）。'));
+      PROVISIONAL_TOTAL_ROWS.forEach(function (r) {
+        var t = (pv.totals || {})[r[0]] || {};
+        pc.appendChild(summaryRow(doc, r[1], isNumber(t.value) ? t.value + '点' : EMPTY));
+      });
+      pc.appendChild(summaryRow(doc, '換算内申（65点満点）', isNumber(pv.kansanNaishin) ? pv.kansanNaishin + '点' : '算出できません'));
+      pc.appendChild(summaryRow(doc, '調査書点（300点満点換算）', isNumber(pv.referenceScore300) ? pv.referenceScore300 + '点' : '算出できません'));
+    }
+    var g = guide || {};
+    if (g.missing) pc.appendChild(el(doc, 'div', 'message', g.missing));
+    if (g.entryHint) pc.appendChild(el(doc, 'div', 'hint', g.entryHint));
+    return pc;
+  }
+
+  // 中3 on a server with TOKYO-R9-PROVISIONAL: the 仮評定 only (the formal grade's result / warning / guidance are not shown here).
+  function buildProvisionalOnlyView(doc, v) {
+    var box = el(doc, 'div', 'target-view');
+    box.appendChild(el(doc, 'div', 'view-card-title', (v.examYear ? v.examYear + '年 ' : '') + '都立入試'));
+    box.appendChild(buildProvisionalCard(doc, v.provisional || null, v.provisionalGuide));
+    var schools = Array.isArray(v.targetSchools) ? v.targetSchools : [];
+    if (!schools.length) box.appendChild(el(doc, 'div', 'message', '志望校はまだ登録されていません。'));
+    schools.forEach(function (t) {
+      var card = el(doc, 'div', 'view-card');
+      card.appendChild(el(doc, 'div', 'view-card-title', '第' + t.priority + '志望　' + (t.displayName || '')));
+      appendEstimate(doc, card, t.estimate);
+      box.appendChild(card);
+    });
+    box.appendChild(el(doc, 'div', 'hint', '必要当日点は' + (v.targetLabel || '合格目安') + 'から計算した参考値です。'));
+    if (v.estimateNote) box.appendChild(el(doc, 'div', 'hint', v.estimateNote));
+    return box;
+  }
+
   function buildTargetSchoolsView(doc, view) {
     var v = view || {};
     var lower = v.lowerGrade === true; // CAREER-GRADES-3: 中1・中2
+    if (!lower && v.provisionalOnly === true) return buildProvisionalOnlyView(doc, v); // TOKYO-R9-PROVISIONAL (older server: below)
     var box = el(doc, 'div', 'target-view');
     box.appendChild(el(doc, 'div', 'view-card-title', (v.examYear ? v.examYear + '年 ' : '') + '都立入試' + (lower ? '（入学予定）' : '')));
     if (lower) {
