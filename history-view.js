@@ -269,8 +269,8 @@
     var name = e.label || '必要当日点（中3の仮評定による目安）';
     if (e.status === 'NOT_COMPUTABLE') {
       card.appendChild(summaryRow(doc, name, '算出できません'));
-      (Array.isArray(e.reasonGroups) ? e.reasonGroups : []).forEach(function (g) {
-        (g.messages || []).forEach(function (m) { card.appendChild(el(doc, 'div', 'hint', '・' + g.title + '：' + m)); });
+      (Array.isArray(e.reasonGroups) ? e.reasonGroups : []).forEach(function (g) { // one line per group (title once)
+        card.appendChild(el(doc, 'div', 'hint', '・' + g.title + '：' + (g.messages || []).join('')));
       });
       return;
     }

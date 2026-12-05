@@ -676,6 +676,10 @@ function loadWithSelects(h, opts) {
     const n3 = flatten(HV.buildTargetSchoolsView(doc, Object.assign({}, g3new, { provisional: null, provisionalGuide: { ready: false, missing: '中3の仮評定がまだ入力されていません。', entryHint: '「仮評定を入力・確認する」から入力できます。', canEnter: true }, targetSchools: [] })));
     check_(/中3の仮評定がまだ入力されていません。/.test(n3) && /「仮評定を入力・確認する」から入力できます。/.test(n3) && /志望校はまだ登録されていません/.test(n3) && !/内申点（正式な評定）/.test(n3),
       'R5 仮評定なし（正式評定のみ）：仮評定の入力へ案内し、正式評定の欄は出さない');
+    const n4 = flatten(HV.buildTargetSchoolsView(doc, Object.assign({}, g3new, { targetSchools: [{ priority: 1, displayName: '合成都立C高校 理数科', estimate: NC([
+      { kind: 'school', title: '学校の方式・目安の不足', messages: ['この学校・学科の入試方式がまだ登録されていません。', 'この学校・学科の60％合格目安がまだ登録されていません。'] }]) }] })));
+    check_(count(n4, /学校の方式・目安の不足/g) === 1 && /・学校の方式・目安の不足：この学校・学科の入試方式がまだ登録されていません。この学校・学科の60％合格目安がまだ登録されていません。/.test(n4),
+      'R7 同じ分類の理由が複数あっても見出しは1回（隔離QAのS0002で発見）');
     const lowerNew = flatten(HV.buildTargetSchoolsView(doc, Object.assign({}, lowerView, { provisionalOnly: true })));
     check_(lowerNew === t1, 'R6 中1・中2の表示は従来のまま');
   }
