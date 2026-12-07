@@ -2426,14 +2426,20 @@
   }
 
   function showCareerTargets() {
+    openCareerTargets_('', '');
+  }
+  // PROV-TO-TARGETS (2026-12-08): also opened right after a 仮評定 save (with that save's result as the notice).
+  // Returns false (and changes nothing) when the 都立志望校 entry is not available here.
+  function openCareerTargets_(noticeType, noticeText) {
     var s = state.selectedStudent;
-    if (!s || !careerGradeAvailable_(s.grade) || !careerEntryAvailable_()) return; // CAREER-GRADES-3: 中1〜中3
+    if (!s || !careerGradeAvailable_(s.grade) || !careerEntryAvailable_()) return false; // CAREER-GRADES-3: 中1〜中3
     resetCareer_();
     applyCareerMenuButtons_(s);
     state.career.studentId = s.studentId;
     document.getElementById('careerStudentLabel').textContent = s.displayName + ' さん';
     goToStep('career-targets');
-    loadCareer_('', '');
+    loadCareer_(noticeType || '', noticeText || '');
+    return true;
   }
 
   // Reads the list from the server and shows the list screen. Unsent choices are discarded.
@@ -2795,7 +2801,8 @@
   // other two totals is 「9科＝5科＋副教科4科」.
   var PROV_SOURCE_TEXT_ = { entered: '入力した値', subjects: '自動計算（教科別の合計）', calculated: '自動計算（9科＝5科＋副教科4科）' };
   var PROV_GRANT_NOTICE_ = '先生の許可で、登録済みの値も1回だけ修正できます（保存すると元に戻ります）。';
-  var PROV_AMBIGUOUS_MESSAGE_ = '保存の結果を確認できませんでした。最新の内容を表示しています。登録内容を確認してください。';
+  var PROV_TO_TARGETS_NOTICE_ = '続けて都立志望校を確認してください。都立を受けない場合や後で入力する場合は「メニューに戻る」を押してください。';
+  var PROV_AMBIGUOUS_MESSAGE_ ='保存の結果を確認できませんでした。最新の内容を表示しています。登録内容を確認してください。';
   var provSeq_ = 0;
   function freshProvState_() {
     provSeq_ = (provSeq_ || 0) + 1;
@@ -3220,8 +3227,12 @@
         p.loaded = true;
         p.pending = null;
         renderProvisional_();
-        goToStep('provisional');
         var items = provReadyItems_(result.entry.record);
+        // PROV-TO-TARGETS (2026-12-08): after a save that was written (also a partial one), go on to the 都立志望校 list of the
+        // same student (it reads the saved schools; choosing is not forced, 「メニューに戻る」 is there). The 仮評定 shown
+        // here stays as saved; opening it again reads it from the server. No change saved -> stay here as before.
+        if (result.entry.saved === true && openCareerTargets_('success', ['仮評定を保存しました。'].concat(items.ready, items.need, [PROV_TO_TARGETS_NOTICE_]).join(String.fromCharCode(10)))) return;
+        goToStep('provisional');
         var lines = result.entry.saved ? ['保存しました。'].concat(items.ready, items.need) : ['変更はありませんでした。'];
         showMessage('provMessage', 'success', lines.join(String.fromCharCode(10)));
         return;

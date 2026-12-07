@@ -386,7 +386,7 @@ function loadWithSelects(h, opts) {
   // ---- P: 中3の仮評定（教室端末）
   {
     const prov = makeProvServer();
-    const sb = loadWithSelects(handlers(Object.assign({}, prov.handlers)));
+    const sb = loadWithSelects(handlers(Object.assign({}, makeCareerServer().handlers, prov.handlers)));
     await tick(6);
     await pick(sb, 0); // 中2
     check_(el(sb, 'showProvisionalBtn').hidden === true, 'P1 中2には「仮評定を入力・確認する」を出さない（中1・中2は従来の前期／後期の正式評定）');
@@ -430,10 +430,10 @@ function loadWithSelects(h, opts) {
       P_SUBJ.every((k) => k in pl.subjects && pl.subjects[k] === null) && pl.totals.total5 === 20 && pl.totals.total9 === 36 && pl.totals.total3 === null && pl.totals.totalSub4 === null,
     'P7 保存は1回だけ：9教科と4つの合計をすべて（空欄はnull）＋読んだrevision。用途は送らない（対応したサーバー）');
     const st = provStatusText(sb);
-    const msg8 = el(sb, 'provMessage').textContent;
-    check_(activeStep(sb) === 'provisional' && /副教科4科合計 +16 +自動計算（9科＝5科＋副教科4科）/.test(st) && /換算内申 +都立・標準の5教科受検 +52 \/ 65/.test(st) && /240点/.test(st) &&
-      !/登録完了|使う予定/.test(st) && /^保存しました。/.test(msg8) && /5科合計 登録済み/.test(msg8) && /副教科4科合計 計算済み/.test(msg8) && /都立の換算内申 計算可/.test(msg8) && !/3科合計/.test(msg8),
-      'P8 保存後：副教科4科16（自動計算：9科＝5科＋副教科4科）・換算内申52/65（説明は別行）・調査書点240、保存結果に「5科合計 登録済み」「都立の換算内申 計算可」');
+    const msg8 = el(sb, 'careerMessage').textContent; // PROV-TO-TARGETS: the save result is shown on the 都立志望校 list it moved to
+    check_(activeStep(sb) === 'career-targets' && /副教科4科合計 +16 +自動計算（9科＝5科＋副教科4科）/.test(st) && /換算内申 +都立・標準の5教科受検 +52 \/ 65/.test(st) && /240点/.test(st) &&
+      !/登録完了|使う予定/.test(st) && /^仮評定を保存しました。/.test(msg8) && /5科合計 登録済み/.test(msg8) && /副教科4科合計 計算済み/.test(msg8) && /都立の換算内申 計算可/.test(msg8) && !/3科合計/.test(msg8),
+      'P8 保存後（都立志望校の一覧へ進む）：副教科4科16（自動計算：9科＝5科＋副教科4科）・換算内申52/65（説明は別行）・調査書点240、保存結果に「5科合計 登録済み」「都立の換算内申 計算可」');
     check_(provSel(sb, 'total5').disabled === true && provSel(sb, 'total9').disabled === true && provSel(sb, 'total3').disabled === false && /出願基準を満たしたかどうかは別/.test(st),
       'P9 保存済みの値は固定（未入力の3科は追加できる）・「数値がそろった」と出願基準は別と表示');
     // contradiction: 副4科16 with 9科35 is impossible -> the reason under the field, the input stays, nothing saved
@@ -564,6 +564,173 @@ function loadWithSelects(h, opts) {
     await tick(10);
     check_(activeStep(sb) === 'grade-form', 'P22 過年度（中2）の正式評定は従来どおり開ける');
   }
+  // ---- N: PROV-TO-TARGETS（2026-12-08）：仮評定の保存が確定したら、同じ生徒の都立志望校の一覧へ進む
+  {
+    const NOTICE = '続けて都立志望校を確認してください。都立を受けない場合や後で入力する場合は「メニューに戻る」を押してください。';
+    const careerReads = (sb) => calls(sb, 'getStudentTargetSchoolsEntry');
+    const openProv = async (h, opts, index) => {
+      const sb = loadWithSelects(handlers(h), opts);
+      await tick(opts ? 12 : 6);
+      if (!opts) await pick(sb, index === undefined ? 1 : index);
+      sb.context.ScoreAppUi.showProvisional();
+      await tick(10);
+      return sb;
+    };
+    const saveTotals = async (sb, values) => {
+      setMode(sb, 'totals');
+      Object.keys(values).forEach((k) => { provSel(sb, k).value = String(values[k]); });
+      sb.context.ScoreAppUi.provToConfirm();
+      sb.context.ScoreAppUi.provSave();
+      await tick(12);
+    };
+    // classroom: a partial save (5科・9科 only) -> the list of the same student, with the schools already saved
+    {
+      const prov = makeProvServer();
+      const career = makeCareerServer({ S9002: { list: { 1: 'HP9001' }, ver: 2, status: 'editing' } });
+      const sb = await openProv(Object.assign({}, career.handlers, prov.handlers));
+      const before = careerReads(sb).length;
+      await saveTotals(sb, { total5: 20, total9: 36 });
+      const order = sb.fetchState.calls.map((c) => c.action).filter((a) => a === 'saveStudentProvisionalGrade' || a === 'getStudentTargetSchoolsEntry');
+      const rd = careerReads(sb).slice(before);
+      const msg = el(sb, 'careerMessage').textContent;
+      check_(before === 0 && prov.db.rev === 1 && activeStep(sb) === 'career-targets' && rd.length === 1 && rd[0].payload.studentId === 'S9002' && 'classroomSession' in rd[0].payload &&
+        order.join(',') === 'saveStudentProvisionalGrade,getStudentTargetSchoolsEntry',
+      'N1 教室端末：仮評定の保存が確定してから、同じ生徒の都立志望校の一覧を読み込んで表示する（5科・9科だけの一部登録でも進む）');
+      check_(listText(sb) === '第1志望=合成都立A高校 普通科 / 第2志望=（未選択） / 第3志望=（未選択）' && el(sb, 'careerStudentLabel').textContent === '合成生徒B さん' &&
+        /^仮評定を保存しました。\n5科合計 登録済み/.test(msg) && msg.split('\n').slice(-1)[0] === NOTICE && /success/.test(el(sb, 'careerMessage').className),
+      'N2 既存の志望校（第1志望）を表示し、仮評定の保存結果と「都立を受けない場合は『メニューに戻る』」の案内を出す');
+      check_(el(sb, 'careerEditBtn').hidden === false && calls(sb, 'saveStudentTargetSchools').length === 0 && career.db.S9002.ver === 2,
+        'N3 志望校の選択は強制しない（編集画面へは進まず、志望校の書き込みもしない）');
+      sb.context.ScoreAppUi.backToTestsFromCareer();
+      check_(activeStep(sb) === 'tests' && el(sb, 'showProvisionalBtn').hidden === false && el(sb, 'showCareerTargetsBtn').hidden === false,
+        'N4 「メニューに戻る」で同じ生徒のメニュー（仮評定・都立志望校のボタンはそのまま）');
+      const g0 = provCalls(sb, 'getStudentProvisionalGrade').length;
+      sb.context.ScoreAppUi.showProvisional();
+      await tick(10);
+      check_(activeStep(sb) === 'provisional' && provCalls(sb, 'getStudentProvisionalGrade').length === g0 + 1 && provSel(sb, 'total5').value === '20' && provSel(sb, 'total5').disabled === true &&
+        provSel(sb, 'total3').disabled === false && careerReads(sb).length === 1,
+      'N5 仮評定を開き直すと保存済みの値をサーバーから読み直して固定表示（空欄の3科は追記できる）。開くだけでは志望校へ進まない');
+    }
+    // viewing / reloading only, and a save that changed nothing: stay
+    {
+      const prov = makeProvServer();
+      prov.db.totals.total5 = 20; prov.db.rev = 1;
+      const career = makeCareerServer();
+      const h = Object.assign({}, career.handlers, prov.handlers, {
+        saveStudentProvisionalGrade: (p) => { const r = prov.handlers.saveStudentProvisionalGrade(p); if (r.ok) { prov.db.rev--; r.entry.revision = prov.db.rev; r.entry.saved = false; } return r; }
+      });
+      const sb = await openProv(h);
+      sb.context.ScoreAppUi.provReload();
+      await tick(10);
+      check_(activeStep(sb) === 'provisional' && careerReads(sb).length === 0 && provCalls(sb, 'saveStudentProvisionalGrade').length === 0, 'N6 仮評定を開く・読み込み直すだけでは志望校へ進まない');
+      sb.context.ScoreAppUi.provToConfirm();
+      sb.context.ScoreAppUi.provSave();
+      await tick(12);
+      check_(activeStep(sb) === 'provisional' && el(sb, 'provMessage').textContent === '変更はありませんでした。' && careerReads(sb).length === 0,
+        'N7 変更がなく保存されなかったときは進まない（従来どおり「変更はありませんでした」）');
+    }
+    // failures: input error / lock / conflict / unknown result -> stay, nothing read for the 志望校
+    {
+      const prov = makeProvServer();
+      prov.db.totals.total3 = 12; prov.db.rev = 1;
+      const career = makeCareerServer();
+      let mode = '';
+      const h = Object.assign({}, career.handlers, prov.handlers, {
+        saveStudentProvisionalGrade: (p) => (mode === 'net' ? { ok: false, error: '通信エラー: 合成' } : (mode === 'locked' ? { ok: false, error: '登録済みの内容は変更できません。修正が必要な場合は先生に伝えてください。', errorCode: 'EDIT_LOCKED' } : prov.handlers.saveStudentProvisionalGrade(p)))
+      });
+      const sb = await openProv(h);
+      await saveTotals(sb, { total5: 20, totalSub4: 16, total9: 35 });
+      const r1 = activeStep(sb) === 'provisional' && /35/.test((provErr(sb, 'total9') || {}).textContent || '') && prov.db.rev === 1;
+      sb.context.ScoreAppUi.provReload();
+      await tick(10);
+      mode = 'locked';
+      await saveTotals(sb, { total5: 20 });
+      mode = '';
+      const r2 = activeStep(sb) === 'provisional' && /登録済みの内容は変更できません/.test(el(sb, 'provMessage').textContent) && prov.db.totals.total3 === 12;
+      prov.db.rev = 7;
+      await saveTotals(sb, { total5: 20 });
+      const r3 = activeStep(sb) === 'provisional' && /別の画面で仮評定が変更されていました/.test(el(sb, 'provMessage').textContent) && prov.db.totals.total5 === null;
+      mode = 'net';
+      sb.context.ScoreAppUi.provReload();
+      await tick(10);
+      await saveTotals(sb, { total5: 20 });
+      const r4 = activeStep(sb) === 'provisional' && /保存の結果を確認できませんでした/.test(el(sb, 'provMessage').textContent);
+      check_(r1 && r2 && r3 && r4 && careerReads(sb).length === 0,
+        'N8 入力エラー（矛盾）・登録済みの値の変更（固定）・競合・結果不明の通信エラーでは進まず、志望校の読み込みも送らない');
+    }
+    // the teacher's one-time re-edit permission: the re-edit is saved, then on to the list
+    {
+      const prov = makeProvServer();
+      prov.db.totals.total3 = 12; prov.db.rev = 1; prov.db.grantedAt = '2026-12-01T01:02:03.000Z';
+      const sb = await openProv(Object.assign({}, makeCareerServer().handlers, prov.handlers));
+      await saveTotals(sb, { total3: 11 });
+      const pl = provCalls(sb, 'saveStudentProvisionalGrade').slice(-1)[0].payload;
+      check_(pl.editGrantedAt === '2026-12-01T01:02:03.000Z' && prov.db.totals.total3 === 11 && prov.db.grantedAt === null && activeStep(sb) === 'career-targets',
+        'N9 先生の再編集許可による修正も従来どおり保存され（許可は使い切り）、保存後に志望校の一覧へ進む');
+    }
+    // the 志望校 list cannot be read after the save: the save result stays visible with the reload guidance
+    {
+      const prov = makeProvServer();
+      const sb = await openProv(Object.assign({}, makeCareerServer().handlers, prov.handlers, {
+        getStudentTargetSchoolsEntry: () => ({ ok: false, error: '読み込めませんでした（合成）。' })
+      }));
+      await saveTotals(sb, { total5: 20 });
+      const m = el(sb, 'careerMessage').textContent;
+      check_(prov.db.rev === 1 && activeStep(sb) === 'career-targets' && /^仮評定を保存しました。/.test(m) && /読み込めませんでした（合成）。/.test(m) && /最新の内容を読み込み直す/.test(m),
+        'N10 保存後に志望校を読み込めなくても、仮評定の保存結果と「読み込み直す」の案内を表示する');
+    }
+    // shared tablet: a late save response never moves another student's screen (or a screen that was left)
+    {
+      const prov = makeProvServer();
+      const slow = deferred();
+      const career = makeCareerServer();
+      const h = Object.assign({}, career.handlers, prov.handlers, { saveStudentProvisionalGrade: () => slow.promise });
+      const sb = await openProv(h);
+      setMode(sb, 'totals');
+      provSel(sb, 'total5').value = '20';
+      sb.context.ScoreAppUi.provToConfirm();
+      sb.context.ScoreAppUi.provSave();
+      await tick(4);
+      sb.context.ScoreAppUi.backToSearch();
+      await pick(sb, 0); // 中2 S9001
+      prov.db.totals.total5 = 20; prov.db.rev = 1;
+      slow.resolve({ ok: true, entry: Object.assign(prov.handlers.getStudentProvisionalGrade({ studentId: 'S9002' }).entry, { saved: true }) });
+      await tick(12);
+      const r1 = activeStep(sb) === 'tests' && careerReads(sb).length === 0 && el(sb, 'careerStudentLabel').textContent === '' && el(sb, 'careerMessage').textContent === '';
+      const slow2 = deferred();
+      const prov2 = makeProvServer();
+      const sb2 = await openProv(Object.assign({}, makeCareerServer().handlers, prov2.handlers, { saveStudentProvisionalGrade: () => slow2.promise }));
+      setMode(sb2, 'totals');
+      provSel(sb2, 'total5').value = '20';
+      sb2.context.ScoreAppUi.provToConfirm();
+      sb2.context.ScoreAppUi.provSave();
+      await tick(4);
+      sb2.context.ScoreAppUi.backToTestsFromProvisional();
+      slow2.resolve({ ok: true, entry: Object.assign(prov2.handlers.getStudentProvisionalGrade({ studentId: 'S9002' }).entry, { saved: true }) });
+      await tick(12);
+      check_(r1 && activeStep(sb2) === 'tests' && careerReads(sb2).length === 0,
+        'N11 遅れて届いた保存の応答では進まない（別の生徒に切り替えた後・仮評定の画面を離れた後）');
+    }
+    // the student's own 入力可 link
+    {
+      const HSE = 'hs1_' + '4e'.repeat(32);
+      const verify = (features) => (p) => (p.homeToken === HSE ? { ok: true, student: { studentId: 'S9002', displayName: '合成生徒B', grade: '中3' }, expiresAt: '2027-11-27T00:00:00.000Z', access: 'entry', features: features } : { ok: false, error: 'x', errorCode: 'HOME_ACCESS_DENIED' });
+      const link = { hash: '#hs=' + HSE, classroomEnv: { page: 'link', classroom: false } };
+      const career = makeCareerServer({ S9002: { list: { 1: 'HP9002', 2: 'HP9004' }, ver: 3, status: 'editing' } });
+      const prov = makeProvServer();
+      const sb = await openProv(Object.assign({}, career.handlers, prov.handlers, { verifyHomeAccess: verify({ provisionalGradeEntry: true, targetSchoolsEntry: true }) }), link);
+      await saveTotals(sb, { total5: 20, totalSub4: 16 });
+      const rd = careerReads(sb);
+      check_(prov.db.rev === 1 && activeStep(sb) === 'career-targets' && rd.length === 1 && rd[0].payload.homeToken === HSE && !('classroomSession' in rd[0].payload) &&
+        listText(sb) === '第1志望=合成都立B高校 普通科 / 第2志望=合成都立C高校 普通科 / 第3志望=（未選択）',
+      'N12 入力可リンク：保存後に本人の都立志望校の一覧へ進む（生徒リンクだけを付けて読み込み、登録済みの第1・第2志望を表示）');
+      const prov2 = makeProvServer();
+      const sb2 = await openProv(Object.assign({}, makeCareerServer().handlers, prov2.handlers, { verifyHomeAccess: verify({ provisionalGradeEntry: true }) }), link);
+      await saveTotals(sb2, { total5: 20 });
+      check_(prov2.db.rev === 1 && activeStep(sb2) === 'provisional' && /^保存しました。/.test(el(sb2, 'provMessage').textContent) && careerReads(sb2).length === 0,
+        'N13 志望校の入力ができない入口（志望校の入力に対応していないリンク）では従来どおり仮評定の画面に留まる');
+    }
+  }
   // ---- L: 中1・中2の都立志望校
   {
     const srv = makeCareerServer();
@@ -689,7 +856,7 @@ function loadWithSelects(h, opts) {
   // ---- U: PROVISIONAL-UI（2026-12-03）：スマホで全文が読める表示・用途を尋ねない・保存結果と使える数値
   {
     const open = async (prov) => {
-      const sb = loadWithSelects(handlers(Object.assign({}, prov.handlers)));
+      const sb = loadWithSelects(handlers(Object.assign({}, makeCareerServer().handlers, prov.handlers)));
       await tick(6);
       await pick(sb, 1);
       sb.context.ScoreAppUi.showProvisional();
@@ -722,9 +889,9 @@ function loadWithSelects(h, opts) {
     provSel(sb0, 'total3').value = '12';
     await save(sb0);
     const st3 = flatten(el(sb0, 'provStatus'));
-    const m3 = el(sb0, 'provMessage').textContent;
+    const m3 = el(sb0, 'careerMessage').textContent;
     check_(prov0.db.totals.total3 === 12 && /✓ 3科合計 登録済み/.test(st3) && !/5科合計|9科合計|都立の換算内申 計算可/.test(st3) &&
-      /計算には5科と副教科4科の合計が必要です/.test(st3) && !/都立の換算には追加の入力/.test(st3) && m3 === '保存しました。\n3科合計 登録済み',
+      /計算には5科と副教科4科の合計が必要です/.test(st3) && !/都立の換算には追加の入力/.test(st3) && m3 === '仮評定を保存しました。\n3科合計 登録済み\n続けて都立志望校を確認してください。都立を受けない場合や後で入力する場合は「メニューに戻る」を押してください。' && activeStep(sb0) === 'career-targets',
     'U4 3科12だけ保存：「3科合計 登録済み」だけ（5科・9科・都立は完了扱いにしない）。換算内申の欄は足りない情報を短い文で示す');
     check_((provBadge(sb0, 'total3') || {}).textContent === '登録済み' && provSel(sb0, 'total3').disabled === true && provSel(sb0, 'total5').disabled === false,
       'U5 保存後：登録済みの3科は固定（「登録済み」）、空欄の5科は追記できる');
@@ -754,7 +921,7 @@ function loadWithSelects(h, opts) {
     sbS.context.ScoreAppUi.provSave();
     await tick(10);
     const stS = flatten(el(sbS, 'provStatus'));
-    check_(/5科合計 +20 +自動計算（教科別の合計）/.test(stS) && /52 \/ 65/.test(stS) && /240点/.test(stS) && /都立の換算内申 計算可/.test(el(sbS, 'provMessage').textContent),
+    check_(/5科合計 +20 +自動計算（教科別の合計）/.test(stS) && /52 \/ 65/.test(stS) && /240点/.test(stS) && /都立の換算内申 計算可/.test(el(sbS, 'careerMessage').textContent),
       'U10 全9科4：合計は「自動計算（教科別の合計）」・換算52/65・調査書点240（5科20・9科36と同じ結果）');
     // saved 5科・9科 -> 副教科4科 from the totals: never 「教科別から計算」
     const provC = makeProvServer();
@@ -818,8 +985,8 @@ function loadWithSelects(h, opts) {
   {
     const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
     const vs = (html.match(/\.(?:js|css)\?v=([0-9a-z]+)/g) || []).map((m) => m.split('?v=')[1]);
-    check_(vs.length === 6 && vs.every((v) => v === vs[0]) && ['20261130c', '20261201a', '20261201b', '20261201c'].indexOf(vs[0]) === -1,
-      'S3 index.htmlのCSS・JS 6件は同じ版番号で、第1段の公開版（20261130c）・第2/3段（20261201a）・入塾前点数の候補（20261201b）・公開中の623d02c（20261201c）とは別');
+    check_(vs.length === 6 && vs.every((v) => v === vs[0]) && ['20261130c', '20261201a', '20261201b', '20261201c', '20261203a', '20261205a'].indexOf(vs[0]) === -1,
+      'S3 index.htmlのCSS・JS 6件は同じ版番号で、第1段の公開版（20261130c）・第2/3段（20261201a）・入塾前点数の候補（20261201b）・623d02c（20261201c）・0eaa36d（20261203a）・公開中のd0f0900（20261205a）とは別');
   }
   console.log('=== career_grades_ui_test.js: PASS=' + pass + ' FAIL=' + fail + ' ===');
   if (fail) process.exitCode = 1;
