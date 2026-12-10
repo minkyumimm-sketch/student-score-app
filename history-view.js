@@ -163,7 +163,13 @@
     return box;
   }
 
-  // 内申点タブ: 年度×学年ごとに 教科 / 前期 / 後期 / 増減
+  // UP-ONLY (2026-12-10): 前回（前期）との比較は上がったときだけ「+N」を出す。下がった・同じ・片方未登録は空欄
+  // （マイナスの差分・下降の色は生徒向け画面に出さない）。学年平均との差（buildAverageComparison）はこれを使わない。
+  function upOnlyCell(d) {
+    return (isNumber(d) && denoise(d) > 0) ? { text: formatSigned(d), cls: 'diff-up' } : { text: '' };
+  }
+
+  // 内申点タブ: 年度×学年ごとに 教科 / 前期 / 後期 / 増減（増減は上がったときだけ）
   function buildGradeGroupCard(doc, group) {
     var card = el(doc, 'div', 'view-card');
     card.appendChild(el(doc, 'div', 'view-card-title', group.year + '年度 ' + group.grade));
@@ -177,15 +183,14 @@
       var a = first ? first[s.key] : null;
       var b = second ? second[s.key] : null;
       var d = (isGradeValue(a) && isGradeValue(b)) ? b - a : null;
-      table.appendChild(tableRow(doc, [{ text: s.label }, { text: cell(a) }, { text: cell(b) },
-        { text: d === null ? '' : formatSigned(d), cls: d === null ? '' : (d > 0 ? 'diff-up' : (d < 0 ? 'diff-down' : '')) }]));
+      table.appendChild(tableRow(doc, [{ text: s.label }, { text: cell(a) }, { text: cell(b) }, upOnlyCell(d)]));
     });
     [{ label: '5教科合計（25点満点）', keys: FIVE_GRADE_KEYS }, { label: '9教科合計（45点満点）', keys: NINE_GRADE_KEYS }].forEach(function (t) {
       var a = gradeTotal(first, t.keys);
       var b = gradeTotal(second, t.keys);
       var d = delta(a, b);
       table.appendChild(tableRow(doc, [{ text: t.label }, { text: a === null ? EMPTY : String(a) }, { text: b === null ? EMPTY : String(b) },
-        { text: d === null ? '' : formatSigned(d), cls: d === null ? '' : (d > 0 ? 'diff-up' : (d < 0 ? 'diff-down' : '')) }], 'view-total'));
+        upOnlyCell(d)], 'view-total'));
     });
     card.appendChild(table);
     var unconfirmed = [group.first, group.second].some(function (r) { return r && r.confirmationStatus === 'unconfirmed'; });

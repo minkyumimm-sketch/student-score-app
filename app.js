@@ -8,6 +8,9 @@
 (function () {
   var SEARCH_DEBOUNCE_MS = 250; // 既存GAS版と同じdebounce値
   var SUBJECT_KEYS = ['english', 'math', 'science', 'social', 'japanese']; // 既存GAS版と同じ順序
+  // AVG-BUTTON-LATEST (2026-12-10): 平均ボタン判定・平均入力欄の読み込みの世代（古い応答を反映しない）。
+  var averageStatusSeq_ = 0;
+  var averageFormSeq_ = 0;
   // Phase 2C: 学年平均との相対成長の表示用ラベル。SUBJECT_KEYSと同じ並び順で使う。
   var SUBJECT_LABELS_ = { english: '英語', math: '数学', science: '理科', social: '社会', japanese: '国語' };
   // R3-Public: 学年順位（任意）。keyはPrivate repoのScoreRepository.gs（SCORE_RANK_FIELDS）・
@@ -79,6 +82,8 @@
     // STEP C: 楽観的ロック用。getSchoolGradeAverageが返したupdated_at(nullまたはISO文字列)を
     // 保持し、保存時にそのままexpectedUpdatedAtとして送り返す。
     averageExpectedUpdatedAt: null,
+    averageFormReady: false, // AVG-BUTTON-LATEST: 平均入力欄の登録状況を読み込めたか
+    averageRegistered: {}, // AVG-BUTTON-LATEST: 登録済みの教科 → 値（変更不可）
     // Phase 2D STEP 3: 後日フィードバック（これまでの結果を見る）用のstate。
     // 通常点数入力state・学年平均入力stateとは完全に分離し、混線させない。
     scoreHistory: [],
@@ -219,6 +224,8 @@
     state.averageSelectedTest = null;
     state.averagePendingSubjects = null;
     state.averageExpectedUpdatedAt = null;
+    resetAverageFormStatus_(); // AVG-BUTTON-LATEST: the previous student's registration status never carries over
+    averageStatusSeq_ += 1; // AVG-BUTTON-LATEST: a status answer requested for the previous selection is never applied
     var averageButton = document.getElementById('showAverageInputBtn');
     if (averageButton) averageButton.hidden = true;
     // Phase 2D STEP 3: 生徒を選び直したときに、前の生徒の結果履歴・選択中の詳細を必ずクリアする
@@ -421,16 +428,48 @@
   // Phase 2B STEP 5: 学年平均入力担当者かどうかの判定。通常点数入力の可否には一切影響させない
   // （このAPI呼び出しが失敗・エラーになっても、loadAvailableTestsは独立して進行するため
   // 通常点数入力は引き続き利用できる。安全側として「担当者ボタンを出さない」に倒すだけ）。
+  // AVG-BUTTON-LATEST (2026-12-10): 担当者でも、本人の学校・学年の「最新テスト」の学年平均が5教科すべて登録済みなら
+  // ボタンを出さない。最新テスト = listAverageInputTests の先頭（サーバーが年度・学期の新しい順に並べる、入塾前点数は除外）。
+  // 登録状況は getSchoolGradeAverage（学校・学年はサーバーが studentId から解決）だけで判定するので、他校・他学年・別テストの
+  // 登録は影響しない。読込中・通信失敗・不明な応答は「未登録」と判定しない（ボタンは出さない。メニューに戻ると再確認する）。
+  // 0点は登録済み（数値なら登録済み、null/空欄だけが未登録）。
   function checkAverageInputMember_() {
     var studentId = state.selectedStudent.studentId;
-    ScoreApi.read('isAverageInputMember', { studentId: studentId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
+    var seq = ++averageStatusSeq_;
+    var base = window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL;
+    function stale() { return seq !== averageStatusSeq_ || !state.selectedStudent || state.selectedStudent.studentId !== studentId; }
+    function showButton(show) {
+      var averageButton = document.getElementById('showAverageInputBtn');
+      if (averageButton) averageButton.hidden = !show;
+    }
+    ScoreApi.read('isAverageInputMember', { studentId: studentId }, base)
       .then(function (result) {
         // 判定結果が返ってくる前に生徒が切り替わっていたら、古い判定結果を反映しない。
-        if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
+        if (stale()) return;
         state.isAverageMember = !!(result && result.ok && result.isMember);
-        var averageButton = document.getElementById('showAverageInputBtn');
-        if (averageButton) averageButton.hidden = !state.isAverageMember;
+        showButton(false); // 担当者でも、最新テストの登録状況が分かるまでは出さない
+        if (!state.isAverageMember) return;
+        ScoreApi.read('listAverageInputTests', { studentId: studentId }, base).then(function (list) {
+          if (stale()) return;
+          if (!list || list.ok !== true || !Array.isArray(list.tests)) return; // 状況不明 → 出さない
+          if (!list.tests.length) { showButton(true); return; } // 対象テストなし → 従来どおり（一覧で「ありません」と出る）
+          var latest = list.tests[0];
+          ScoreApi.read('getSchoolGradeAverage', { studentId: studentId, testId: latest.testId }, base).then(function (avg) {
+            if (stale()) return;
+            if (!avg || avg.ok !== true) return; // 状況不明 → 出さない
+            showButton(averageMissingKeys_(avg.average).length > 0); // 未登録(null)・一部未登録 → 出す、全教科登録済み → 出さない
+          });
+        });
       });
+  }
+
+  function isAverageValue_(v) {
+    return typeof v === 'number' && isFinite(v);
+  }
+
+  // 学年平均が未登録の教科（averageがnull＝まだ1教科も登録されていない場合は全教科）。
+  function averageMissingKeys_(average) {
+    return SUBJECT_KEYS.filter(function (key) { return !(average && isAverageValue_(average[key])); });
   }
 
   // HOME-LINK-READ-ONLY (2026-11-29): from a home link (#hs=) the menu is for checking results only. Shows the notice and
@@ -799,9 +838,9 @@
       if (typeof fact.current_gap !== 'number' || !isFinite(fact.current_gap)) return;
       if (formatMagnitude_(fact.current_gap).rounded <= 0) return;
       var text = label + '：' + formatRelativeGrowthGap_(fact.current_gap);
-      if (fact.comparable === true) {
-        text += '（' + formatRelativeGrowthChange_(fact.difference_change) + '）';
-      }
+      // UP-ONLY (2026-12-10): 前回との推移は上がったときだけ括弧書きする（下がった・同じ・前回なしは何も付けない）。
+      var change = fact.comparable === true ? formatRelativeGrowthChange_(fact.difference_change) : '';
+      if (change) text += '（' + change + '）';
       lines.push(text);
     }
     pushLine('5教科合計', relativeGrowth.five_subject);
@@ -830,12 +869,13 @@
     return '学年平均より' + m.text + '点' + (m.rounded > 0 ? '上' : '下');
   }
 
-  // 前回との推移（difference_change）の文言。正はUP、負はDOWN、0は変化なし。
+  // 前回との推移（difference_change）の文言。UP-ONLY (2026-12-10): 正（丸めて0.1以上）のときだけ「前回よりX点UP」。
+  // 負・0・数値でない値は ''（DOWN・マイナス・「変化なし」は生徒向け画面に出さない）。
   function formatRelativeGrowthChange_(value) {
-    if (typeof value !== 'number' || !isFinite(value)) return '前回より変化なし';
+    if (typeof value !== 'number' || !isFinite(value)) return '';
     var m = formatMagnitude_(value);
-    if (m.rounded === 0) return '前回より変化なし';
-    return '前回より' + m.text + '点' + (m.rounded > 0 ? 'UP' : 'DOWN');
+    if (m.rounded <= 0) return '';
+    return '前回より' + m.text + '点UP';
   }
 
   // ===== Phase 2D STEP 3: これまでの結果を見る（後日フィードバック） =====
@@ -1273,32 +1313,73 @@
   // テストを選ぶと、既存の学年平均(getSchoolGradeAverage)を取得してフォームへ初期表示する。
   // これにより同じ画面でCREATE（未登録→新規入力）とUPDATE（既存値を修正）の両方を扱える。
   // 既存平均の取得に失敗しても空欄のまま入力を継続できるようにする（保存自体は妨げない）。
+  // AVG-BUTTON-LATEST (2026-12-10): 入力欄は登録状況を読み込めるまで入力できない。登録済みの教科は変更できない
+  // （値を表示して入力不可）、未登録の教科だけ入力できる。読み込みに失敗したら、どの欄も入力できず確認へ進めない
+  // （失敗を「未登録」とみなして空欄で出すと、登録済みの平均を空欄で上書きしかねないため）。
+  function resetAverageFormStatus_() {
+    averageFormSeq_ += 1;
+    state.averageFormReady = false;
+    state.averageRegistered = {};
+    SUBJECT_KEYS.forEach(function (key) {
+      var e = document.getElementById('avg_' + key);
+      if (e) e.disabled = false;
+    });
+  }
+
   function selectAverageTest_(t) {
     state.averageSelectedTest = t;
     // STEP C: 取得前はnull(=「まだレコードが存在しないはず」)にしておく。取得が失敗した場合
     // もnullのままとなり、保存時にサーバー側がそれを基準に競合判定する（実際に既存レコードが
     // あればCONFLICTとして安全側に拒否される。無言の上書きより安全なfail-safe）。
     state.averageExpectedUpdatedAt = null;
+    resetAverageFormStatus_();
+    var seq = averageFormSeq_;
+    var studentId = state.selectedStudent.studentId;
     document.getElementById('avgFormLabel').textContent = t.testName;
     SUBJECT_KEYS.forEach(function (key) {
-      document.getElementById('avg_' + key).value = '';
+      var e = document.getElementById('avg_' + key);
+      e.value = '';
+      e.disabled = true; // 読込中は入力させない
     });
     showMessage('avgFormMessage', 'info', '既存の平均を確認中…');
     goToStep('avg-form');
 
-    ScoreApi.read('getSchoolGradeAverage', { studentId: state.selectedStudent.studentId, testId: t.testId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
+    ScoreApi.read('getSchoolGradeAverage', { studentId: studentId, testId: t.testId }, window.SCORE_APP_CONFIG.AVERAGE_API_BASE_URL)
       .then(function (result) {
-        // 取得結果が返ってくる前に選択テストが切り替わっていたら反映しない。
-        if (!state.averageSelectedTest || state.averageSelectedTest.testId !== t.testId) return;
-        showMessage('avgFormMessage', '', '');
-        if (!result.ok || !result.average) return; // 未登録、または取得失敗時は空欄のまま(expectedUpdatedAtもnullのまま)
-        var avg = result.average;
-        state.averageExpectedUpdatedAt = avg.updated_at;
+        // 取得結果が返ってくる前に選択テスト・生徒が切り替わっていたら反映しない。
+        if (seq !== averageFormSeq_ || !state.averageSelectedTest || state.averageSelectedTest.testId !== t.testId) return;
+        if (!state.selectedStudent || state.selectedStudent.studentId !== studentId) return;
+        if (!result || result.ok !== true) {
+          showMessage('avgFormMessage', '', ((result && result.error) ? result.error + '\n' : '') +
+            '登録済みの平均点を確認できませんでした。「戻る」を押して、もう一度テストを選んでください。');
+          return; // 入力欄は入力不可のまま、確認へ進めない
+        }
+        var avg = result.average; // null = このテストの平均はまだ1教科も登録されていない
+        state.averageExpectedUpdatedAt = avg ? avg.updated_at : null;
+        var registered = {};
         SUBJECT_KEYS.forEach(function (key) {
-          // サーバーはnull(未登録科目)または数値を返す。nullを"0"等へ変換しない。
-          var value = avg[key];
-          document.getElementById('avg_' + key).value = (typeof value === 'number') ? String(value) : '';
+          // サーバーはnull(未登録科目)または数値を返す。nullを"0"等へ変換しない。0は登録済み。
+          var value = avg ? avg[key] : null;
+          var e = document.getElementById('avg_' + key);
+          if (isAverageValue_(value)) {
+            registered[key] = value;
+            e.value = String(value);
+            e.disabled = true;
+          } else {
+            e.value = '';
+            e.disabled = false;
+          }
         });
+        state.averageRegistered = registered;
+        state.averageFormReady = true;
+        var missing = averageMissingKeys_(avg);
+        if (!missing.length) {
+          showMessage('avgFormMessage', 'info', 'このテストの学年平均は、すべての教科が登録済みです。');
+        } else if (missing.length < SUBJECT_KEYS.length) {
+          showMessage('avgFormMessage', 'info', '登録済みの教科は変更できません。まだ登録されていない教科だけ入力してください。');
+        } else {
+          showMessage('avgFormMessage', '', '');
+        }
       });
   }
 
@@ -1315,10 +1396,24 @@
   // 空欄("")はここで一切Number()化しない。"" のまま送信し、サーバー側でnull/0を区別させる
   // （Number("")===0という罠を避けるため、クライアントは文字列のまま持ち回るだけに徹する）。
   function goToAverageConfirm() {
+    // AVG-BUTTON-LATEST: 登録状況を読み込めていなければ進めない。登録済みの教科は登録済みの値をそのまま送る
+    // （空欄で送ると保存済みの平均が消えるため。値は変わらない）。入力できるのは未登録の教科だけ。
+    if (!state.averageFormReady) {
+      showMessage('avgFormMessage', '', '登録済みの平均点を確認できていません。「戻る」を押して、もう一度テストを選んでください。');
+      return;
+    }
+    var registered = state.averageRegistered || {};
     var subjects = collectAverageSubjects_();
-    var hasAny = SUBJECT_KEYS.some(function (key) { return subjects[key] !== ''; });
+    SUBJECT_KEYS.forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(registered, key)) subjects[key] = String(registered[key]);
+    });
+    var hasAny = SUBJECT_KEYS.some(function (key) {
+      return !Object.prototype.hasOwnProperty.call(registered, key) && subjects[key] !== '';
+    });
     if (!hasAny) {
-      showMessage('avgFormMessage', '', '少なくとも1教科の平均点を入力してください。');
+      showMessage('avgFormMessage', '', Object.keys(registered).length
+        ? (Object.keys(registered).length === SUBJECT_KEYS.length ? 'このテストの学年平均は、すべての教科が登録済みです。' : 'まだ登録されていない教科の平均点を入力してください。')
+        : '少なくとも1教科の平均点を入力してください。');
       return;
     }
     var invalid = SUBJECT_KEYS.some(function (key) {
@@ -1334,7 +1429,8 @@
     document.getElementById('avgc_test').textContent = state.averageSelectedTest.testName;
     SUBJECT_KEYS.forEach(function (key) {
       var value = subjects[key];
-      document.getElementById('avgc_' + key).textContent = value === '' ? '（未入力）' : value + '点';
+      var done = Object.prototype.hasOwnProperty.call(registered, key);
+      document.getElementById('avgc_' + key).textContent = value === '' ? '（未入力）' : value + '点' + (done ? '（登録済み）' : '');
     });
     // five_subject_totalは保存値ではなく派生値のため、部分入力時に合計を作って表示しない
     // （STEP 5では確認画面に合計行を設けない）。

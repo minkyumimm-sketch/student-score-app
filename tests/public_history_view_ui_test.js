@@ -427,7 +427,7 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(JSON.stringify(titles) === JSON.stringify(['2026年度 中2', '2025年度 中1']), 'T7-11 年度×学年ごと（中1・中2も表示・過年度も表示）');
     check_(flatten(el(sb, 'gradeHistoryList')).indexOf('中3') === -1, 'T7-12 講師用の仮評定は表示しない');
     const c2 = rows(cards[0]);
-    check_(c2.indexOf('数学|3|4|+1') !== -1 && c2.indexOf('国語|3|3|±0') !== -1, 'T7-13 前期→後期の増減');
+    check_(c2.indexOf('数学|3|4|+1') !== -1 && c2.indexOf('国語|3|3|') !== -1 && c2.indexOf('国語|3|3|±0') === -1, 'T7-13 前期→後期の増減（UP-ONLY: 上がったときだけ+N、同じは空欄）');
     check_(c2.indexOf('5教科合計（25点満点）|15|17|+2') !== -1 && c2.indexOf('9教科合計（45点満点）|27|29|+2') !== -1, 'T7-14 5教科合計（25点満点）・9教科合計（45点満点）');
     check_(flatten(cards[0]).indexOf('先生の確認前') !== -1, 'T7-15 先生の確認前の評定はその旨を表示');
     const c1 = rows(cards[1]);
@@ -459,7 +459,8 @@ const writes = (sb) => sb.fetchState.calls.filter((c) => WRITE_ACTIONS.indexOf(c
     check_(/対象の学校・学年を確認できません/.test(el(sb, 'averageHistoryMessage').textContent) && rows(el(sb, 'averageHistoryDetail')).length === 0, 'T7-21b 所属が確定できないテストは「対象を確認できません」');
     check_(writes(sb).length === 0, 'T7-22 これまでの結果の表示では書込みを一切しない（S2の許可も使わない）');
     const reads = sb.fetchState.calls.filter((c) => c.method === 'POST').map((c) => c.action).filter((a) => a !== 'ping');
-    check_(reads.every((a) => ['searchScoreEntryStudents', 'listAvailableTests', 'isAverageInputMember', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory', 'listStudentSchoolAverages'].indexOf(a) !== -1), 'T7-23 使うのは読み取りactionだけ（担当者用のgetSchoolGradeAverage等は使わない）');
+    check_(reads.every((a) => ['searchScoreEntryStudents', 'listAvailableTests', 'isAverageInputMember', 'getScoreHistory', 'getScoreFeedback', 'getRelativeGrowth', 'listGradeHistory', 'listStudentSchoolAverages',
+      'listAverageInputTests', 'getSchoolGradeAverage'].indexOf(a) !== -1), 'T7-23 使うのは読み取りactionだけ（AVG-BUTTON-LATEST: 担当者のメニューの平均ボタン判定は読み取りの listAverageInputTests/getSchoolGradeAverage）');
     check_(sb.fetchState.calls.every((c) => !('deviceKey' in c.payload)), 'T7-24 通常URLではどの通信にも端末キーを付けない');
     sb.context.ScoreAppUi.backToTestsFromHistory();
     check_(activeStep(sb) === 'tests', 'T7-25 「メニューに戻る」で総合メニュー');
